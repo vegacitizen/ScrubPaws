@@ -158,6 +158,7 @@
 <script src="GLTFLoader.js"></script>
 <script src="SkeletonUtils.js"></script>
 <script src="pack_models.js"></script>
+<script src="pack_anim.js"></script>
 <div id="pad" hidden>
  <div class="prow" id="quick">
   <button id="q0" class="pb qs" type="button" hidden></button>
@@ -453,7 +454,7 @@ function baked(key, build) { const geo = bakeCache[key] || (bakeCache[key] = (()
 /* ---------- CC0 모형 묶음(pack_models.js): Kenney · Quaternius. 없거나 읽지 못하면 도형으로 만든 모형이 그대로 보인다 ---------- */
 const PACK = {}, propCache = {};
 function loadPack() {
-  return new Promise(res => { const src = window.PACK_GLB; if (!src || typeof THREE === 'undefined' || !THREE.GLTFLoader) return res(); const ids = Object.keys(src), L = new THREE.GLTFLoader(); let left = ids.length; const done = () => { if (--left <= 0) res(); };
+  return new Promise(res => { const src = Object.assign({}, window.PACK_GLB, window.PACK_ANIM); if (!Object.keys(src).length || typeof THREE === 'undefined' || !THREE.GLTFLoader) return res(); const ids = Object.keys(src), L = new THREE.GLTFLoader(); let left = ids.length; const done = () => { if (--left <= 0) res(); };
     for (const id of ids) { try { const bin = atob(src[id]), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); L.parse(u.buffer, '', g => { PACK[id] = g; done(); }, done); } catch (e) { done(); } }
     setTimeout(res, 5000); });
 }
@@ -488,24 +489,101 @@ function propGeo(id) {                    // 움직이지 않는 모형을 한 �
   try { const geo = bake(PUFF[id] ? puffGroup(id) : g.scene); geo.computeBoundingBox(); const b = geo.boundingBox, h = b.max.y - b.min.y; if (!(h > 0)) return propCache[id] = null; geo.translate(-(b.min.x + b.max.x) / 2, -b.min.y, -(b.min.z + b.max.z) / 2); geo.scale(1 / h, 1 / h, 1 / h); geo.computeBoundingBox(); geo.computeBoundingSphere(); geo.userData.w = Math.max(geo.boundingBox.max.x - geo.boundingBox.min.x, geo.boundingBox.max.z - geo.boundingBox.min.z); return propCache[id] = geo; } catch (e) { return propCache[id] = null; }
 }
 function prop(id, h, parent, x, y, z, sway) { const geo = propGeo(id); if (!geo) return null; const m = new THREE.Mesh(geo, packMat(sway)); m.scale.setScalar(h); m.position.set(x || 0, y || 0, z || 0); m.castShadow = true; m.receiveShadow = true; if (parent) parent.add(m); return m; }
+/* 뼈에 덧붙이는 움직임: 모형 기준의 축(옆 · 위 · 앞)을 그 뼈의 부모 기준으로 바꿔 두고, 동작을 재생한 뒤 그 축으로 조금 더 돌린다 */
+const BQ = { q: null, v: null };
+function relQ(root, o) { root.updateWorldMatrix(true, true); return root.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(o.getWorldQuaternion(new THREE.Quaternion())); }
+function boneAxis(root, bone, ax) { return new THREE.Vector3(ax[0], ax[1], ax[2]).applyQuaternion(relQ(root, bone.parent).invert()).normalize(); }
+function boneTurn(bone, axis, ang, axis2, ang2) {       // 동작 재생기는 값이 바뀔 때만 뼈를 다시 쓰므로, 지난번에 더한 회전이 남아 있으면 먼저 되돌린다(회전이 쌓이지 않게)
+  const u = bone.userData, r = u.bt || (u.bt = { pre: bone.quaternion.clone(), post: new THREE.Quaternion(9, 9, 9, 9) }); if (bone.quaternion.equals(r.post)) bone.quaternion.copy(r.pre); r.pre.copy(bone.quaternion);
+  const q = BQ.q || (BQ.q = new THREE.Quaternion()); if (ang) bone.quaternion.premultiply(q.setFromAxisAngle(axis, ang)); if (ang2) bone.quaternion.premultiply(q.setFromAxisAngle(axis2, ang2)); r.post.copy(bone.quaternion); }
+function boneNamed(root, name) { let b = null; root.traverse(o => { if (!b && o.isBone && o.name === name) b = o; }); return b; }
+const HUMAN_RE = /^(person|worker|cowboy)_/;
+function humanLook(root) {                 // 사람 모형: 색을 또렷하게 하고, 옅어서 안 보이던 눈은 짙게, 눈썹 · 수염은 부드러운 갈색으로 칠한다
+  root.updateMatrixWorld(true); let mesh = null; root.traverse(o => { if (!mesh && o.isSkinnedMesh) mesh = o; }); if (!mesh || root.userData.look) return; root.userData.look = 1; const g = mesh.geometry, c = g.attributes.color, p = g.attributes.position, ix = g.index; if (!c) return;
+  const F = new Map(), key = i => Math.round(p.getX(i) * 500) + '_' + Math.round(p.getY(i) * 500) + '_' + Math.round(p.getZ(i) * 500), find = k => { let r = k; while (F.get(r).par !== r) r = F.get(r).par; return r; }, v = new THREE.Vector3(); mesh.skeleton.update();
+  for (let i = 0; i < c.count; i++) { const r = c.getX(i), gg = c.getY(i), b = c.getZ(i); if (Math.abs(r - .92) + Math.abs(gg - .64) + Math.abs(b - .44) < .06) { const k = key(i); let e = F.get(k); if (!e) { v.fromBufferAttribute(p, i); mesh.boneTransform(i, v); v.applyMatrix4(mesh.matrixWorld); F.set(k, e = { par: k, x: v.x, y: v.y, vs: [] }); } e.vs.push(i); continue; }
+    const m = (r + gg + b) / 3, skin = r > gg && gg > b && gg / r > .5 && gg / r < .74 && b / r > .25 && b / r < .52, k = skin ? 1.12 : 1.95, f = skin ? [.9, .97, 1.12] : [.88, .88, .88]; c.setXYZ(i, clamp(m + (r - m) * k, 0, 1) * f[0], clamp(m + (gg - m) * k, 0, 1) * f[1], clamp(m + (b - m) * k, 0, 1) * f[2]); }   // 살색은 주황으로 치우치지 않게 따로 다룬다
+  const n = ix ? ix.count : p.count; for (let i = 0; i < n; i += 3) { const ks = [0, 1, 2].map(j => key(ix ? ix.getX(i + j) : i + j)); if (ks.every(k => F.has(k))) { const r0 = find(ks[0]); F.get(find(ks[1])).par = r0; F.get(find(ks[2])).par = r0; } }
+  const C = new Map(); for (const [k, e] of F) { const r = find(k); let q = C.get(r); if (!q) C.set(r, q = { x0: 1e9, x1: -1e9, y0: 1e9, y1: -1e9, vs: [] }); q.x0 = Math.min(q.x0, e.x); q.x1 = Math.max(q.x1, e.x); q.y0 = Math.min(q.y0, e.y); q.y1 = Math.max(q.y1, e.y); for (const i of e.vs) q.vs.push(i); }
+  const cs = [...C.values()], tall = cs.filter(q => q.x1 - q.x0 <= (q.y1 - q.y0) * 1.5), ey = tall.length ? tall.reduce((t, q) => t + (q.y0 + q.y1) / 2, 0) / tall.length : null;
+  for (const q of cs) { const wide = tall.indexOf(q) < 0, col = !wide || ey == null ? [.17, .1, .08] : (q.y0 + q.y1) / 2 > ey ? [.56, .36, .24] : [.42, .28, .2]; for (const i of q.vs) c.setXYZ(i, col[0], col[1], col[2]); }
+  c.needsUpdate = true;
+}
+function softGeo(o) { if (o.geometry.userData.soft) return; try { o.geometry = smoothGeo(o.geometry, 75); } catch (e) { if (!o.geometry.attributes.normal) o.geometry.computeVertexNormals(); } o.geometry.userData.soft = 1; }   // 뼈대 모형의 음영을 한 번만 부드럽게
 function packRig(id) {                    // 뼈대와 동작이 있는 모형
   const g = PACK[id]; if (!g || !THREE.SkeletonUtils) return null; if (g.rig !== undefined) return g.rig;
-  try { const sk = []; g.scene.traverse(o => { if (o.isSkinnedMesh) sk.push(o); if (o.isMesh) { o.material = packMat(); try { o.geometry = smoothGeo(o.geometry, 75); } catch (e) { if (!o.geometry.attributes.normal) o.geometry.computeVertexNormals(); } } }); if (!sk.length) return g.rig = null;
+  try { const sk = []; g.scene.traverse(o => { if (o.isSkinnedMesh) sk.push(o); if (o.isMesh) { o.material = packMat(); softGeo(o); } }); if (!sk.length) return g.rig = null; if (HUMAN_RE.test(id)) { try { humanLook(g.scene); } catch (e) { console.error('humanLook', e); } }
     g.scene.updateMatrixWorld(true); const box = new THREE.Box3(), v = new THREE.Vector3();
     for (const mesh of sk) { mesh.skeleton.update(); const pos = mesh.geometry.attributes.position; for (let i = 0; i < pos.count; i += 2) { v.fromBufferAttribute(pos, i); mesh.boneTransform(i, v); v.applyMatrix4(mesh.matrixWorld); box.expandByPoint(v); } }
-    return g.rig = { root: g.scene, anims: g.animations, h: box.max.y - box.min.y, off: [-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2] }; } catch (e) { return g.rig = null; }
+    g.rig = { root: g.scene, anims: g.animations.slice(), h: box.max.y - box.min.y, off: [-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2] }; if (id === HUMAN) mixRetarget(g.rig); return g.rig; } catch (e) { return g.rig = null; }
 }
+/* Mixamo 동작(pack_anim.js)을 사람 뼈대에 옮겨 붙인다. 사람 모형은 발이 다리와 따로 떨어진 뼈라서, 다리를 돌린 뒤 정강이 끝에 발을 놓는다 */
+const MIX_USE = ['Idle', 'Walk', 'Run', 'RecieveHit'], MIX_DIR = { UpperArmL: 'LowerArmL', LowerArmL: 'FistL', UpperArmR: 'LowerArmR', LowerArmR: 'FistR', UpperLegL: 'LowerLegL', LowerLegL: 'FootL', UpperLegR: 'LowerLegR', LowerLegR: 'FootR' };
+function mixRetarget(pr) {
+  const mxa = PACK.mixamo; if (!mxa || !mxa.animations || !mxa.animations.length) return;
+  try { const ORD = ['Hips', 'Abdomen', 'Torso', 'Neck', 'Head', 'ShoulderL', 'UpperArmL', 'LowerArmL', 'FistL', 'ShoulderR', 'UpperArmR', 'LowerArmR', 'FistR', 'UpperLegL', 'LowerLegL', 'UpperLegR', 'LowerLegR'], T = {}, S = {};
+    pr.root.traverse(o => { if (o.isBone && T[o.name] === undefined) T[o.name] = o; }); mxa.scene.traverse(o => { if (S[o.name] === undefined) S[o.name] = o; });
+    if (ORD.concat(['FootL', 'FootR']).some(n => !T[n] || !S[n]) || !T.Body) return;
+    const m0 = new THREE.AnimationMixer(pr.root), c0 = pr.anims.find(c => c.name === 'Idle'); if (c0) { m0.clipAction(c0).play(); m0.setTime(0); }   // 기준 자세: 원래의 서 있는 자세(발이 땅에 평평하다)
+    pr.root.updateMatrixWorld(true); mxa.scene.updateMatrixWorld(true);
+    const Q = () => new THREE.Quaternion(), V = () => new THREE.Vector3(), wq = o => o.getWorldQuaternion(Q()), wp = o => o.getWorldPosition(V()), inOrd = new Set(ORD), P0 = {}, R0i = {}, Si = {}, T0 = {};
+    for (const n of ORD) { P0[n] = wq(T[n].parent); const r = wq(T[n]); R0i[n] = r.clone().invert(); Si[n] = wq(S[n]).invert(); const c = MIX_DIR[n], C = Q(); if (c) C.setFromUnitVectors(wp(T[c]).sub(wp(T[n])).normalize(), wp(S[c]).sub(wp(S[n])).normalize()); T0[n] = C.multiply(r); }
+    const FT = ['L', 'R'].map(s => ({ s, b: T['Foot' + s], src: S['Foot' + s], r0: wq(T['Foot' + s]), si: wq(S['Foot' + s]).invert(), vU: wp(T['LowerLeg' + s]).sub(wp(T['UpperLeg' + s])), vL: wp(T['Foot' + s]).sub(wp(T['LowerLeg' + s])), uOff: wp(T['UpperLeg' + s]).sub(wp(T.Body)), p0i: wq(T['Foot' + s].parent).invert() }));
+    const bT = wp(T.Body), hS = wp(S.Hips), ratio = (wp(T.UpperLegL).y - wp(T.FootL).y) / (wp(S.UpperLegL).y - wp(S.FootL).y), gy = Math.min(wp(T.FootL).y, wp(T.FootR).y), mx = new THREE.AnimationMixer(mxa.scene), bq0 = T.Body.quaternion.toArray(); m0.stopAllAction(); m0.uncacheRoot(pr.root);
+    for (const clip of mxa.animations) { if (!MIX_USE.includes(clip.name)) continue; const a = mx.clipAction(clip), N = Math.max(2, Math.round(clip.duration * 20) + 1), ts = new Float32Array(N), tr = {}, bp = [], fp = [[], []], fq = [new Float32Array(N * 4), new Float32Array(N * 4)], still = /^(Walk|Run|Idle|RecieveHit)/.test(clip.name); for (const n of ORD) tr[n] = new Float32Array(N * 4); a.play(); let minY = 1e9;
+      for (let i = 0; i < N; i++) { const t = clip.duration * i / (N - 1), W = {}; ts[i] = t; mx.setTime(Math.min(t, clip.duration - 1e-3)); mxa.scene.updateMatrixWorld(true);
+        for (const n of ORD) { const w = W[n] = wq(S[n]).multiply(Si[n]).multiply(T0[n]), pn = T[n].parent.name, l = (inOrd.has(pn) ? W[pn] : P0[n]).clone().invert().multiply(w), A = tr[n], j = i * 4; if (i && A[j - 4] * l.x + A[j - 3] * l.y + A[j - 2] * l.z + A[j - 1] * l.w < 0) l.set(-l.x, -l.y, -l.z, -l.w); A[j] = l.x; A[j + 1] = l.y; A[j + 2] = l.z; A[j + 3] = l.w; }
+        const d = wp(S.Hips).sub(hS); if (still) d.x = d.z = 0; const bw = d.multiplyScalar(ratio).add(bT); bp.push(bw);
+        FT.forEach((f, k) => { const U = 'UpperLeg' + f.s, Lo = 'LowerLeg' + f.s, an = bw.clone().add(f.uOff).add(f.vU.clone().applyQuaternion(W[U].clone().multiply(R0i[U]))).add(f.vL.clone().applyQuaternion(W[Lo].clone().multiply(R0i[Lo]))); fp[k].push(an); minY = Math.min(minY, an.y);
+          const l = f.p0i.clone().multiply(wq(f.src).multiply(f.si).multiply(f.r0)), A = fq[k], j = i * 4; if (i && A[j - 4] * l.x + A[j - 3] * l.y + A[j - 2] * l.z + A[j - 1] * l.w < 0) l.set(-l.x, -l.y, -l.z, -l.w); A[j] = l.x; A[j + 1] = l.y; A[j + 2] = l.z; A[j + 3] = l.w; }); }
+      a.stop(); mx.uncacheAction(clip); const dy = gy - minY, flat = (L, par) => { const o = new Float32Array(N * 3); L.forEach((v, i) => { v.y += dy; par.worldToLocal(v); o[i * 3] = v.x; o[i * 3 + 1] = v.y; o[i * 3 + 2] = v.z; }); return o; };   // 가장 낮은 발이 땅에 닿게 몸 전체의 높이를 맞춘다
+      const tracks = ORD.map(n => new THREE.QuaternionKeyframeTrack(n + '.quaternion', ts, tr[n])); tracks.push(new THREE.VectorKeyframeTrack('Body.position', ts, flat(bp, T.Body.parent)), new THREE.QuaternionKeyframeTrack('Body.quaternion', [0], bq0));
+      FT.forEach((f, k) => { tracks.push(new THREE.VectorKeyframeTrack('Foot' + f.s + '.position', ts, flat(fp[k], f.b.parent)), new THREE.QuaternionKeyframeTrack('Foot' + f.s + '.quaternion', ts, fq[k])); });
+      const nc = new THREE.AnimationClip(clip.name, clip.duration, tracks), at = pr.anims.findIndex(c => c.name === nc.name); if (at >= 0) { const old = pr.anims[at]; old.name = clip.name + '_q'; pr.anims[at] = nc; pr.anims.push(old); } else pr.anims.push(nc); }
+    mx.uncacheRoot(mxa.scene); mxa.scene.updateMatrixWorld(true); pr.mix = 1; } catch (e) { console.error('mixRetarget', e); }
+  try { humanClips(pr); } catch (e) { console.error('humanClips', e); }
+}
+function humanClips(pr) {                  // 줍기는 허리를 덜 숙이게 고치고, 호스 · 낚싯대는 오른팔만 든 채 서거나 걷는 동작을 새로 짠다
+  const by = n => pr.anims.find(c => c.name === n), pk = by('PickUp'), a = new THREE.Quaternion(), b = new THREE.Quaternion();
+  if (pk && !pk.soft) { pk.soft = 1; for (const t of pk.tracks) if (/^(Body|UpperLeg[LR])\.quaternion$/.test(t.name)) { const v = t.values; a.fromArray(v, 0); for (let i = 4; i < v.length; i += 4) { b.fromArray(v, i); b.copy(a.clone().slerp(b, .47)); b.toArray(v, i); } } }
+  const vc = by('Victory'); if (vc && !vc.sym) { vc.sym = 1; const SRC = 'L', DST = 'R', re = new RegExp('^(Shoulder|UpperArm|LowerArm|Fist)' + DST + '\\.quaternion$'); vc.tracks = vc.tracks.filter(t => !re.test(t.name)); for (const t of vc.tracks.slice()) { const mm = /^(Shoulder|UpperArm|LowerArm|Fist)(.)\.quaternion$/.exec(t.name); if (!mm || mm[2] !== SRC) continue; const k = t.clone(); k.name = mm[1] + DST + '.quaternion'; for (let i = 0; i < k.values.length; i += 4) { k.values[i] *= -1; k.values[i + 2] *= -1; } vc.tracks.push(k); } const sub = THREE.AnimationUtils.subclip(vc, 'Victory', 15, 46, 30); sub.sym = 1; pr.anims[pr.anims.indexOf(vc)] = sub; }   // 앞뒤의 팔 벌린 자세는 잘라 낸다
+  const aim = by('Shoot_OneHanded'), ARM = /^(ShoulderR|UpperArmR|LowerArmR|FistR)\./;
+  if (aim) for (const [nm, base] of [['Hose', 'Idle'], ['HoseWalk', 'Walk'], ['HoseRun', 'Run']]) { const bc = by(base); if (!bc || by(nm)) continue; pr.anims.push(new THREE.AnimationClip(nm, bc.duration, bc.tracks.filter(t => !ARM.test(t.name)).concat(aim.tracks.filter(t => ARM.test(t.name)).map(t => { const k = t.clone(), n = t.getValueSize(); k.times = new Float32Array([0]); k.values = t.values.slice(0, n); return k; })))); }
+}
+/* 걸음 맞추기: 걷기 · 달리기 동작이 1배속일 때 발이 땅을 딛는 빠르기를 한 번 재어 두고, 몸이 실제로 움직이는 빠르기에 맞춰 재생 속도를 정한다(발이 미끄러지지 않게) */
+function gaitRef(def, name) {   // 모형 단위/초. 잴 수 없으면 0
+  const G0 = def.gait || (def.gait = {}); if (G0[name] !== undefined) return G0[name]; let v = 0;
+  try { const clip = def.anims.find(c => c.name === name); let fl = null, fr = null, hp = null; def.root.traverse(o => { if (!o.isBone) return; if (o.name === 'FootL') fl = o; if (o.name === 'FootR') fr = o; if (o.name === 'Hips') hp = o; });
+    if (clip && fl && fr && hp) { const mx = new THREE.AnimationMixer(def.root), a = mx.clipAction(clip), N = Math.max(60, Math.round(clip.duration * 40)), P0 = [], pa = new THREE.Vector3(), pb = new THREE.Vector3(), ph = new THREE.Vector3(); a.play();
+      for (let i = 0; i < N; i++) { mx.setTime(clip.duration * i / N); def.root.updateMatrixWorld(true); fl.getWorldPosition(pa); fr.getWorldPosition(pb); hp.getWorldPosition(ph); P0.push([pa.x - ph.x, pa.z - ph.z, pb.x - ph.x, pb.z - ph.z]); }
+      a.stop(); mx.uncacheRoot(def.root); def.root.updateMatrixWorld(true);
+      let sum = 0; for (let i = 0; i < N; i++) { const p = P0[i], n = P0[(i + 1) % N]; sum += Math.hypot(n[0] - p[0], n[1] - p[1]) + Math.hypot(n[2] - p[2], n[3] - p[3]); }
+      v = sum / 2 / clip.duration; } } catch (e) { }
+  return G0[name] = v;
+}
+function gaitRate(m, name, speed) { const r = m.rig && m.rig.def ? gaitRef(m.rig.def, name) * m.rig.k : 0; return r > m.rig.k * m.rig.def.h * .2 ? clamp(speed / r, .5, 1.8) : 1; }
+function bodySpeed(m, x, y, dt) { if (dt > 1e-4) { const v = Math.hypot(x - m.lx, y - m.ly) / dt; m.sv += (Math.min(v, 600) - m.sv) * Math.min(1, dt * 10); } m.lx = x; m.ly = y; return m.sv; }
 function rigClone(id, h, tint, animId) {   // animId: 뼈대가 같은 다른 모형의 동작을 빌려 쓴다(사람)
   const pr = packRig(id), ap = animId && animId !== id ? packRig(animId) : pr; if (!pr || !ap) return null; const root = THREE.SkeletonUtils.clone(pr.root), g = new THREE.Group(), fit = new THREE.Group(), off = new THREE.Group();
   fit.rotation.y = PI / 2; fit.scale.setScalar(h / pr.h); off.position.set(pr.off[0], pr.off[1], pr.off[2]); off.add(root); fit.add(off); g.add(fit);
   let mt = packMat(); if (tint) { mt = mt.clone(); mt.color.setRGB(tint[0], tint[1], tint[2]); }
   root.traverse(o => { if (o.isMesh) { o.material = mt; o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; } });
-  const mixer = new THREE.AnimationMixer(root), acts = {}; for (const c of ap.anims) acts[c.name] = mixer.clipAction(c); return { g, rig: { mixer, acts, cur: null } };
+  const mixer = new THREE.AnimationMixer(root), acts = {}; for (const c of ap.anims) acts[c.name] = mixer.clipAction(c); const rig = { mixer, acts, cur: null, def: ap, k: h / pr.h, seed: Math.random() * 60, eyes: [] }; root.traverse(o => { if (o.name === 'eye') rig.eyes.push(o); });
+  if (HUMAN_RE.test(id)) { const hd = boneNamed(root, 'Head'); if (hd) { rig.head = hd; rig.headAx = boneAxis(root, hd, [0, 1, 0]); rig.headSx = boneAxis(root, hd, [1, 0, 0]); } const ua = boneNamed(root, 'UpperArmR'); if (ua && acts.Hose) { acts.Hose.play(); mixer.update(0); rig.aim = { b: ua, q: relQ(g, ua) }; acts.Hose.stop(); } const to = boneNamed(root, 'Torso'); if (to) rig.torso = { b: to, sx: boneAxis(root, to, [1, 0, 0]), fx: boneAxis(root, to, [0, 0, 1]) }; rig.arms = ['UpperArmL', 'UpperArmR'].map(n => boneNamed(root, n)).filter(Boolean).map(b => ({ b, ax: boneAxis(root, b, [0, 0, 1]), sx: boneAxis(root, b, [1, 0, 0]), s: Math.sign(b.getWorldPosition(new THREE.Vector3()).x - root.getWorldPosition(new THREE.Vector3()).x) || 1 })); }
+  return { g, rig, lx: 0, ly: 0, sv: 0 };
 }
 function addHorn(m, id) {                  // 유니콘의 뿔: 머리뼈에 붙여 고개를 따라 움직인다
   let head = null; m.g.traverse(o => { if (o.isBone && o.name === 'Head') head = o; }); if (!head) return; const h = packRig(id).h, ws = new THREE.Vector3(); m.g.updateMatrixWorld(true); head.getWorldScale(ws); const k = m.g.children[0].scale.x / ws.x, horn = M(lowGeo().cone, glossy('#ffd24a'), h * .04 * k, h * .32 * k, h * .04 * k, 0, h * .06 * k, h * .14 * k, head); horn.rotation.x = 1.57; horn.castShadow = true;
 }
-function rigPlay(m, name, dt) { const x = m.rig, a = x.acts[name] || x.acts.Idle || x.acts.idle; if (a && x.cur !== a) { if (name === 'SitDown') { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; } a.reset().fadeIn(.2).play(); if (x.cur) x.cur.fadeOut(.2); x.cur = a; } x.mixer.update(dt); }
+function rigPlay(m, name, dt, rate) { const x = m.rig, a = x.acts[name] || x.acts.Idle || x.acts.idle; if (a && x.cur !== a) { if (name === 'SitDown') { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; } a.reset().fadeIn(.22).play(); if (x.cur) x.cur.fadeOut(.22); x.cur = a; } if (a) a.timeScale = rate || 1; x.mixer.update(dt);
+  if (x.eyes && x.eyes.length) { const bl = Math.sin(gt * 1.15 + x.seed) > .985 ? .12 : 1; for (const e of x.eyes) e.scale.y = e.userData.sy * bl; }
+  const still = name === 'Idle' || name === 'Hose', chop = name === 'Chop';
+  if (x.head) boneTurn(x.head, x.headAx, still ? Math.sin(gt * .55 + x.seed) * .32 * (Math.sin(gt * .17 + x.seed * 2) > -.2 ? 1 : .2) : 0, x.headSx, name === 'PickUp' && a ? -Math.sin(Math.min(1, a.time / a.getClip().duration) * PI) * .8 : 0);   // 서 있을 때 가끔 둘러보고, 주울 때는 고개를 든다
+  let up = 0; if (chop) { const p = (gt * 1.15) % 1; const e = p / .46, d = (p - .46) / .12, h = (p - .58) / .42; up = p < .46 ? e * e * (3 - 2 * e) : p < .58 ? 1 - d * d : -.3 * Math.sin(h * PI) * (1 - h) * (1 - h); }   // 도끼질: 머리 위로 들었다가 앞으로 내리친다
+  if (x.torso) boneTurn(x.torso.b, x.torso.sx, chop ? (.3 - .52 * up) : still ? Math.sin(gt * 1.9 + x.seed) * .03 : 0, x.torso.fx, still ? Math.sin(gt * .6 + x.seed) * .04 : 0);   // 서 있을 때 숨쉬고 몸무게를 옮긴다
+  if (x.arms) for (const q of x.arms) boneTurn(q.b, q.ax, chop ? -q.s * .3 * (1 - up * .6) : 0, q.sx, chop ? -(.75 + 2 * up) : 0);
+  if (x.aim && (name === 'HoseWalk' || name === 'HoseRun')) { const b = x.aim.b; b.quaternion.copy(relQ(m.g, b.parent).invert().multiply(x.aim.q)); }   // 걷거나 뛰어도 겨눈 팔은 흔들리지 않는다
+}
 function useProp(g, id, h, x, z, ry) {       // 도형으로 지은 것을 감추고 그 자리에 모형을 놓는다. 그림 간판은 남는다
   const m = prop(id, h); if (!m || !g) return null; g.traverse(o => { if (o.isMesh) o.visible = false; }); m.position.set(x || 0, 0, z || 0); m.rotation.y = ry || 0; g.add(m); return m;
 }
@@ -3844,8 +3922,8 @@ function buildFences() {   // 가진 울타리(와 다음에 살 수 있는 자�
 }
 /* 뼈대와 동작이 있는 glTF 모델. 불러오지 못하면 도형으로 만든 가축이 그대로 보인다 */
 const MODELS = {
-  sheep: { pack: 'sheep', hk: 2.2, yaw: 0, bob: 1, clips: { idle: 'Idle', eat: 'Idle' } },   // 풀 뜯는 동작만 있는 모형: 걸을 때는 몸 전체가 까딱거린다(bob)   // pack: 모형 묶음(pack_models.js)의 CC0 모형
-  pig: { pack: 'pig', hk: 1.9, yaw: 0, clips: { idle: 'Armature|Idle', walk: 'Armature|Jump' } },
+  sheep: { pack: 'sheep', hk: 2.2, yaw: 0, bob: .5, clips: { idle: 'Idle', eat: 'Idle' }, gait: { amp: .42, legs: [['Bip001_L_UpperArm_014', 0], ['Bip001_R_UpperArm_018', PI], ['Bip001_L_Thigh_021', PI], ['Bip001_R_Thigh_026', 0]], neck: 'Bip001_Neck_05', pose: 'Bip001_Head_07' } },   // 풀 뜯는 동작만 있는 모형: 걸을 때는 몸 전체가 까딱거린다(bob)   // pack: 모형 묶음(pack_models.js)의 CC0 모형
+  pig: { pack: 'pig', hk: 1.9, yaw: 0, bob: 1.4, clips: { idle: 'Armature|Idle' }, gait: { amp: .44, legs: [['FrontLegL', 0, 'FrontFootL', 'FrontUpLegL', .6], ['FrontLegR', PI, 'FrontFootR', 'FrontUpLegR', .6], ['BackLegL', PI, 'BackFootL', 'BackUpLegL', .6], ['BackLegR', 0, 'BackFootR', 'BackUpLegR', .6]], neck: 'Neck', graze: 1.1, root: .3, eyes: 'Head', tail: 'Back' } },   // 원본의 뛰기 동작은 발이 늘어나 보여서, 다리뼈를 직접 흔들어 걷는다
   trex: { pack: 'dino_trex', hk: 1.5, yaw: 0, clips: { idle: 'Armature|TRex_Idle', walk: 'Armature|TRex_Walk', run: 'Armature|TRex_Run' } },
   raptor: { pack: 'dino_raptor', hk: 1.7, yaw: 0, clips: { idle: 'Armature|Velociraptor_Idle', walk: 'Armature|Velociraptor_Walk', run: 'Armature|Velociraptor_Run' } },
   compy: { pack: 'dino_raptor', tint: [.72, 1.25, .62], hk: 1.8, yaw: 0, clips: { idle: 'Armature|Velociraptor_Idle', walk: 'Armature|Velociraptor_Run', run: 'Armature|Velociraptor_Run' } },
@@ -3854,12 +3932,12 @@ const MODELS = {
   brachio: { pack: 'dino_apato', hk: 1.1, yaw: 0, clips: { idle: 'Armature|Apatosaurus_Idle', walk: 'Armature|Apatosaurus_Walk', run: 'Armature|Apatosaurus_Run' } },
   wolf: { pack: 'wolf', hk: 1.9, yaw: 0, clips: { idle: 'Idle', walk: 'Gallop' } },
   fox: { pack: 'fox', hk: 1.9, yaw: 0, clips: { idle: 'Idle', walk: 'Gallop' } },
-  camel: { pack: 'camel', hk: 2.5, yaw: 0, addon: camelHumps, clips: { idle: 'Idle', walk: 'Walk', run: 'Gallop', eat: 'Eating' } },
+  camel: { gait: { neck: 'Neck1' }, pack: 'camel', hk: 2.5, yaw: 0, addon: camelHumps, clips: { idle: 'Idle', walk: 'Walk', run: 'Gallop', eat: 'Eating' } },
   elephant: { make: makeElephant, h: 100, hk: 2, yaw: -PI / 2, clips: {} },   // make: 묶음의 모형 대신 코드로 만든 모형
-  giraffe: { pack: 'giraffe', hk: 3.4, yaw: PI / 2, clips: {} },   // yaw: 모형의 앞 방향 보정
-  goat: { pack: 'goat', hk: 2.1, yaw: PI / 2, clips: {} },
-  cow: { pack: 'cow', hk: 1.95, yaw: 0, clips: { idle: 'Idle', walk: 'Walk', run: 'Gallop', eat: 'Eating' } },
-  horse: { pack: 'horse', hk: 2.2, yaw: 0, clips: { idle: 'Idle', walk: 'Walk', run: 'Gallop', eat: 'Eating' } }
+  giraffe: { pack: 'giraffe', hk: 3.4, yaw: PI / 2, clips: {}, shear: [.5, .3, -.2] },   // yaw: 모형의 앞 방향 보정
+  goat: { pack: 'goat', hk: 2.1, yaw: PI / 2, bob: 1.5, clips: {}, shear: [.4, .34, -1.0] },   // shear: [다리가 시작되는 높이 비율, 흔드는 세기]
+  cow: { gait: { neck: 'Neck1' }, pack: 'cow', hk: 1.95, yaw: 0, clips: { idle: 'Idle', walk: 'Walk', run: 'Gallop', eat: 'Eating' } },
+  horse: { gait: { neck: 'Neck1' }, pack: 'horse', hk: 2.2, yaw: 0, clips: { idle: 'Idle', walk: 'Walk', run: 'Gallop', eat: 'Eating' } }
 };
 const GOLD = { c: null };
 function loadModels() {
@@ -3869,7 +3947,7 @@ function loadModels() {
     const data = cfg.pack ? PACK[cfg.pack] : window[cfg.data]; if (!data) continue;
     try {
       const use = g => {
-        const skinned = []; g.scene.traverse(o => { if (o.isSkinnedMesh) skinned.push(o); if (o.isMesh) { o.material = cfg.pack ? mkMat({ vertexColors: true }) : mkMat({ map: o.material.map || null, color: o.material.color }); if (!o.geometry.attributes.normal) o.geometry.computeVertexNormals(); } });
+        const skinned = []; g.scene.traverse(o => { if (o.isSkinnedMesh) skinned.push(o); if (o.isMesh) { o.material = cfg.pack ? mkMat({ vertexColors: true }) : mkMat({ map: o.material.map || null, color: o.material.color }); softGeo(o); } });
         g.scene.updateMatrixWorld(true); const box = new THREE.Box3(), v = new THREE.Vector3();   // 뼈대를 적용한 실제 크기
         if (!skinned.length) { if (!cfg.pack) return; box.setFromObject(g.scene); cfg.still = true; }   // 뼈대 없는 모형: 걸을 때 몸 전체가 까딱거린다
         for (const mesh of skinned) { mesh.skeleton.update(); const pos = mesh.geometry.attributes.position; for (let i = 0; i < pos.count; i += 2) { v.fromBufferAttribute(pos, i); mesh.boneTransform(i, v); v.applyMatrix4(mesh.matrixWorld); box.expandByPoint(v); } }
@@ -3887,7 +3965,34 @@ function attachModel(a, md) {
   root.traverse(o => { if (!o.isMesh) return; o.material = o.material.clone(); if (cfg.tint) o.material.color.setRGB(cfg.tint[0], cfg.tint[1], cfg.tint[2]); if (a.legend) o.material.color.multiply(new THREE.Color('#c79bff')).multiplyScalar(1.35); else if (a.rare && !a.K.rareModel) o.material.color.multiply(gold).multiplyScalar(1.25); mats.push({ m: o.material, base: o.material.color.clone() }); o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; });
   const mixer = new THREE.AnimationMixer(root), acts = {};
   for (const n in cfg.clips) { const c = pr.anims.find(x => x.name === cfg.clips[n]); if (c) acts[n] = mixer.clipAction(c); }
+  if (cfg.gait && cfg.gait.pose && acts.idle && !acts.walk) { try { if (!cfg.poseClip) cfg.poseClip = poseClip(root, mixer, acts.idle, cfg.gait.pose); acts.walk = mixer.clipAction(cfg.poseClip); } catch (e) { console.error('pose', e); } }
   md.inner.visible = false; md.top = pr.h * k; md.ext = { cfg, holder, mats, mixer, acts, act: null, made };
+  if (cfg.shear && !made) { try { md.g.updateWorldMatrix(true, true); const U = md.ext.shear = { uPh: { value: 0 }, uAmp: { value: 0 }, uNeck: { value: new THREE.Vector2() }, amp: cfg.shear[1], eat: cfg.shear[2] || 0 }, gi = new THREE.Matrix4().copy(md.g.matrixWorld).invert(), bb = new THREE.Box3().setFromObject(root).applyMatrix4(gi), hip = bb.min.y + (bb.max.y - bb.min.y) * cfg.shear[0];
+    root.traverse(o => { if (!o.isMesh) return; const rel = new THREE.Matrix4().multiplyMatrices(gi, o.matrixWorld), ri = new THREE.Matrix4().copy(rel).invert(); o.material.customProgramCacheKey = () => 'shear';
+      o.material.onBeforeCompile = sh => { Object.assign(sh.uniforms, { uPh: U.uPh, uAmp: U.uAmp, uRel: { value: rel }, uRi: { value: ri }, uHip: { value: hip }, uLow: { value: bb.min.y }, uTop: { value: hip + (bb.max.y - hip) * (cfg.shear[3] || .6) }, uNeck: U.uNeck, uPiv: { value: new THREE.Vector3(bb.max.x - (bb.max.x - bb.min.x) * .46, hip + (bb.max.y - hip) * .12, (bb.max.x - bb.min.x) * .22) } }); sh.vertexShader = 'uniform float uPh, uAmp, uHip, uLow, uTop; uniform mat4 uRel, uRi; uniform vec2 uNeck; uniform vec3 uPiv;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vec4 gp = uRel * vec4(transformed, 1.0); float gd = max(0.0, uHip - gp.y), go = uPh + (gp.x > 0.0 ? 0.0 : 3.14159) + (gp.z > 0.0 ? 0.0 : 3.14159); gp.x += sin(go) * uAmp * gd * (gp.x > 0.0 ? 1.0 : .68); gp.y += max(0.0, cos(go)) * uAmp * .35 * gd; gp.x -= max(0.0, cos(go)) * uAmp * 1.5 * max(0.0, gd - (uHip - uLow) * .5); float nw = max(smoothstep(uPiv.x, uPiv.x + uPiv.z, gp.x) * smoothstep(uHip, uHip + uPiv.z, gp.y), smoothstep(uTop, uTop + uPiv.z * .4, gp.y)), na = uNeck.x * nw, ny = uNeck.y * nw; vec2 nd = gp.xy - uPiv.xy; gp.xy = uPiv.xy + vec2(nd.x * cos(na) - nd.y * sin(na), nd.x * sin(na) + nd.y * cos(na)); nd = vec2(gp.x - uPiv.x, gp.z); gp.x = uPiv.x + nd.x * cos(ny) - nd.y * sin(ny); gp.z = nd.x * sin(ny) + nd.y * cos(ny); transformed = (uRi * gp).xyz;'); }; }); } catch (e) { console.error('shear', e); md.ext.shear = null; } }
+  if (cfg.gait && !made) { try { const G0 = cfg.gait, gz = md.ext.gait = { legs: [], amp: G0.amp || .4, lift: G0.lift || 0, graze: G0.graze || 0, root: G0.root || 0 }, rw = root.matrixWorld, inv = new THREE.Matrix4(), loc = o => o.getWorldPosition(new THREE.Vector3()).applyMatrix4(inv); root.updateWorldMatrix(true, true); inv.copy(rw).invert();
+    for (const [hn, ph, fn, kn, kb] of G0.legs || []) { const h = boneNamed(root, hn), f = fn && boneNamed(root, fn), kk = kn && boneNamed(root, kn); if (!h) continue; const L = { h, ph, ax: boneAxis(root, h, [1, 0, 0]) }; if (kk) { L.k = kk; L.kax = boneAxis(root, kk, [1, 0, 0]); L.kb = kb; } if (f) { L.f = f; L.fl = (kk || h).worldToLocal(f.getWorldPosition(new THREE.Vector3())); L.pre = f.position.clone(); L.post = new THREE.Vector3(9e9, 0, 0); } gz.legs.push(L); }
+    if (G0.eyes) modelEyes(root, boneNamed(root, G0.eyes)); const tl = G0.tail && boneNamed(root, G0.tail); if (tl) { gz.tail = tl; gz.tup = boneAxis(root, tl, [0, 1, 0]); }
+    const nk = G0.neck && boneNamed(root, G0.neck); if (nk) { gz.neck = nk; gz.up = boneAxis(root, nk, [0, 1, 0]); gz.side = boneAxis(root, nk, [1, 0, 0]); } } catch (e) { console.error('gait', e); md.ext.gait = null; } }
+}
+function modelEyes(root, head) {           // 눈이 없는 모형: 머리뼈에 묶인 꼭짓점 가운데 눈 자리에 가장 가까운 곳에 까만 눈을 붙인다
+  let mesh = null; root.traverse(o => { if (!mesh && o.isSkinnedMesh) mesh = o; }); if (!mesh || !head) return; root.updateWorldMatrix(true, false); root.updateMatrixWorld(true); mesh.skeleton.update(); const hi = mesh.skeleton.bones.indexOf(head), g = mesh.geometry, p = g.attributes.position, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, P = [], v = new THREE.Vector3(), ri = new THREE.Matrix4().copy(root.matrixWorld).invert(), bb = new THREE.Box3();
+  for (let i = 0; i < p.count; i++) { let w = 0; for (let j = 0; j < 4; j++) if (si.array[i * 4 + j] === hi) w += sw.array[i * 4 + j]; if (w < .6) continue; v.fromBufferAttribute(p, i); mesh.boneTransform(i, v); v.applyMatrix4(mesh.matrixWorld).applyMatrix4(ri); P.push(v.clone()); bb.expandByPoint(v); } if (P.length < 8) return;
+  const sz = bb.getSize(new THREE.Vector3()), hs = head.getWorldScale(new THREE.Vector3()), rs = root.getWorldScale(new THREE.Vector3()), rad = sz.y * .06, geo = lowGeo().sph || new THREE.SphereGeometry(1, 10, 8), mat = glossy('#1c1512');
+  for (const sx of [-1, 1]) { const T = new THREE.Vector3((bb.min.x + bb.max.x) / 2 + sx * sz.x * .5, bb.min.y + sz.y * .56, bb.min.z + sz.z * .66); let best = null, bd = 1e9; for (const q of P) { const d = q.distanceTo(T); if (d < bd) { bd = d; best = q; } }
+    const e = new THREE.Mesh(geo, mat); e.position.copy(head.worldToLocal(best.clone().applyMatrix4(root.matrixWorld))); e.scale.set(rad * rs.x / hs.x, rad * rs.y / hs.y, rad * rs.z / hs.z); head.add(e); }
+}
+function poseClip(root, mixer, act, headName) {   // 풀 뜯는 동작 하나뿐인 모형: 고개를 가장 높이 든 순간의 자세를 걷는 자세로 쓴다
+  const clip = act.getClip(), head = boneNamed(root, headName), v = new THREE.Vector3(); let best = 0, by = -1e9; act.play();
+  if (head) for (let i = 0; i < 40; i++) { act.time = clip.duration * i / 40; mixer.update(0); head.updateWorldMatrix(true, false); head.getWorldPosition(v); if (v.y > by) { by = v.y; best = act.time; } } act.stop();
+  return new THREE.AnimationClip(clip.name + '_up', 1, clip.tracks.map(t => { const k = t.clone(), n = t.getValueSize(); k.values = Float32Array.from(t.createInterpolant().evaluate(best)); k.times = new Float32Array([0]); return k; }));
+}
+function gaitBones(x, ph, t, seed, look, eat) {   // ph: 걷는 박자(걷기 동작이 없는 모형의 다리를 직접 흔든다). look: 가만히 서 있을 때 고개를 둘러본다
+  const G0 = x.gait, V = BQ.v || (BQ.v = new THREE.Vector3());
+  for (const L of G0.legs) { const th = ph == null ? 0 : Math.sin(ph + L.ph) * G0.amp; boneTurn(L.h, L.ax, th); if (L.k) boneTurn(L.k, L.kax, ph == null ? 0 : Math.max(0, Math.cos(ph + L.ph)) * L.kb);   // 드는 다리는 무릎을 굽힌다
+    if (L.f) { const fp = L.f.position; if (fp.equals(L.post)) fp.copy(L.pre); L.pre.copy(fp); if (ph != null) { const fb = L.k || L.h; fb.updateWorldMatrix(true, false); fp.copy(L.f.parent.worldToLocal(fb.localToWorld(V.copy(L.fl)))); } L.post.copy(fp); } }   // 따로 떨어진 발뼈는 다리뼈 끝을 따라간다
+  if (G0.neck) { if (eat && G0.graze) boneTurn(G0.neck, G0.side, G0.graze * (1 + Math.sin(t * 8 + seed) * (G0.root || .16))); else if (ph != null && G0.legs.length) boneTurn(G0.neck, G0.side, Math.sin(ph * 2) * .08 - G0.lift); else if (look) boneTurn(G0.neck, G0.up, Math.sin(t * .6 + seed) * .44 * (Math.sin(t * .19 + seed * 3) > -.3 ? 1 : .15), G0.side, Math.sin(t * .83 + seed * 2) * .2 - Math.max(0, Math.sin(t * .37 + seed) - .75) * 1.1); }   // 둘러보고, 끄덕이고, 가끔 고개를 든다
+  if (G0.tail) boneTurn(G0.tail, G0.tup, Math.sin(t * 9 + seed) * .5 * Math.max(0, Math.sin(t * .9 + seed * 5)));   // 꼬리를 가끔 흔든다
 }
 function buildGear(p) {   // 울타리에 설치한 날씨 장비
   if (!renderer) return; if (p.gearG) { world3.gearG.remove(p.gearG); p.gearG = null; } if (!p.gear) return;
@@ -3954,6 +4059,7 @@ function syncCreature(a, dt, pred) {
   const pg = !pred && a.preg > 0 ? 1.22 : 1, br = 1 + Math.sin(t * (sleeping ? 1.4 : 2.4) + a.seed) * .02; md.body.scale.set(br, br * (pg > 1 ? 1.1 : 1), br * pg);
   md.tail.rotation.y = Math.sin(t * 3 + a.seed) * .25; md.head.position.y = md.hy0 - (sleeping ? md.bh * .5 : hungry ? r * .1 : 0);
   md.head.rotation.z = !pred && a.state === 'eat' ? -.55 + Math.sin(t * 14) * .15 : sleeping ? -.3 : 0;
+  if (!pred && !moving && !sleeping && a.state !== 'eat') { md.head.rotation.y = Math.sin(t * .8 + a.seed * 3) * .4 * (Math.sin(t * .21 + a.seed) > -.3 ? 1 : .2); if (a.kind === 'chicken') { const pk = Math.max(0, Math.sin(t * 1.3 + a.seed) - .35) * Math.abs(Math.sin(t * 8)) * .45; md.head.rotation.z = -pk * 3.4; md.head.position.y -= pk * hr * 1.6; } } else md.head.rotation.y = 0;   // 서 있을 때 둘러보고, 닭은 가끔 땅을 쫀다
   const blink = Math.sin(t * 1.3 + a.seed * 7) > .985;
   for (const e of md.eyes) { e.x1.visible = e.x2.visible = sick; e.pupil.visible = !sick; e.hl.visible = !sick && !sleeping; e.hl2.visible = false; e.lid.visible = false; e.white.visible = scared || !!pred;
     const sy = sleeping || blink ? .14 : 1, k = scared ? .6 : 1; e.pupil.scale.set(hr * .13 * k, hr * .18 * k * sy, hr * .14 * k); e.pupil.position.set(hr * .03, 0, 0); if (pred) e.pupil.material = glossy('#c0281c');
@@ -3972,11 +4078,13 @@ function syncCreature(a, dt, pred) {
   if (md.ext) { const x = md.ext, eat = a.state === 'eat', want = sleeping && x.acts.sleep ? 'sleep' : eat && x.acts.eat ? 'eat' : moving && x.acts.walk ? (a.attackedT > 0 && x.acts.run ? 'run' : 'walk') : 'idle', n = x.acts[want] || x.acts.idle;
     if (n && x.act !== n) { if (x.act) x.act.fadeOut(.25); n.reset().fadeIn(.25).play(); x.act = n; }
     x.mixer.update((sleeping && !x.acts.sleep) || (!x.acts.idle && !moving) ? 0 : dt * (want === 'walk' ? 1.3 : 1));
+    if (x.gait) gaitBones(x, moving && !sleeping && !carried && x.gait.legs.length ? a.phase : null, t, a.seed || 0, !moving && !sleeping && !eat, eat && !moving && !sleeping);
+    if (x.shear) { x.shear.uPh.value = a.phase; const mvg = moving && !sleeping && !carried, kk = Math.min(1, dt * 6), nk = x.shear.uNeck.value; x.shear.uAmp.value += ((mvg ? x.shear.amp : 0) - x.shear.uAmp.value) * Math.min(1, dt * 8); nk.x += ((eat && !mvg ? x.shear.eat * (1 + Math.sin(t * 14 + a.seed) * .13) : mvg ? Math.sin(a.phase * 2) * .06 : sleeping ? -.25 : Math.sin(t * .7 + a.seed) * .13 + Math.max(0, Math.sin(t * .37 + a.seed) - .75) * .9) - nk.x) * kk; nk.y += ((mvg || eat || sleeping ? 0 : Math.sin(t * .6 + a.seed) * .55 * (Math.sin(t * .19 + a.seed * 3) > -.3 ? 1 : .15)) - nk.y) * kk; }   // 뼈대 없는 모형: 다리 쪽 꼭짓점을 앞뒤로 밀어 걷게 한다
     if (x.made) x.made.update(t, moving && !sleeping, a.state === 'eat', a.seed || 0);
-    if (x.cfg.still || x.cfg.bob) { const mv = moving && !sleeping ? 1 : 0, ph = t * 11 + a.seed; x.holder.position.y = mv * Math.abs(Math.sin(ph)) * r * .1; x.holder.rotation.z = mv * Math.sin(ph) * .05 + (a.state === 'eat' && x.cfg.still ? -.16 : 0); x.holder.rotation.x = mv * Math.sin(ph * .5) * .04; }
+    if (x.cfg.still || x.cfg.bob) { const mv = (moving && !sleeping ? 1 : 0) * (x.cfg.bob || 1), ph = x.gait || x.shear ? a.phase * 2 : t * 11 + a.seed; if (x.cfg.still) x.holder.rotation.y = mv ? 0 : Math.sin(t * .5 + a.seed) * .1; x.holder.position.y = mv * Math.abs(Math.sin(ph)) * r * .09; x.holder.rotation.z = mv * Math.sin(ph) * .05 + (a.state === 'eat' && x.cfg.still && !x.shear ? -.16 : 0); x.holder.rotation.x = mv * Math.sin(ph * .5) * .04; }
     if (a.rare && a.kind === 'cow') { const dz = sleeping ? 0 : 1; x.holder.position.y = Math.abs(Math.sin(t * 7)) * r * .22 * dz; x.holder.rotation.y = Math.sin(t * 3.5) * .6 * dz; x.holder.rotation.z = Math.sin(t * 7) * .08 * dz; }   // 춤추는 소
     for (const q of x.mats) q.m.color.copy(q.base).lerp(grime, dg * .6);
-    const shorn = a.kind === 'sheep' ? .8 + .2 * Math.min(1, a.prod) : 1; x.holder.scale.set(1, shorn, pg * shorn); x.holder.position.x = scared && !carried ? Math.sin(t * 40) : 0; }
+    const shorn = a.kind === 'sheep' ? .8 + .2 * Math.min(1, a.prod) : 1; const bz = sleeping ? 1.6 : 2.3, by = 1 + Math.sin(t * bz + (a.seed || 0)) * .034; x.holder.scale.set(1, shorn * by, pg * shorn * (2 - by)); x.holder.position.x = scared && !carried ? Math.sin(t * 40) : 0; }
   { const lie = !pred && !carried && a.health < SICK_LIE, sit = !pred && !carried && !lie && sick && !moving && !sleeping;   // 아픈 자세: 많이 아프면 옆으로 눕고, 아프면 주저앉는다
     if (lie) { md.inner.rotation.x = PI / 2 * .92; md.inner.position.y = r * .45; } else if (sit) { md.inner.position.y = -md.L * .9; md.legs.forEach(l => { l.visible = false; }); }
     if (md.ext) { const h = md.ext.holder; if (lie) { h.rotation.x = PI / 2 * .9; h.position.y = r * .4; md.pose = 2; } else if (sit) { h.position.y = -r * .28; md.pose = 1; } else if (md.pose) { h.rotation.x = 0; h.position.y = 0; md.pose = 0; } } }
@@ -3986,7 +4094,8 @@ function syncCreature(a, dt, pred) {
 }
 function syncKid(dt) {
   const k = plM, sw = pl.moving && !tr.riding && !ride && !carRide ? Math.sin(pl.phase) * .7 : 0, hold = !!pl.carry || !!work;
-  if (k.rig) rigPlay(k, pl.stunT > 0 ? 'RecieveHit' : tr.riding || ride || fly || carRide ? 'SitDown' : pl.winT > 0 ? 'Victory' : pl.chopT > 0 ? 'SwordSlash' : pl.pullT > 0 ? 'PickUp' : pl.fishing || pl.netting ? (pl.reelT > 0 ? 'SwordSlash' : 'Shoot_OneHanded') : work ? (work.tapT > 0 ? 'Punch' : 'PickUp') : pl.swingT > 0 ? 'SwordSlash' : pl.carry ? (pl.moving ? 'Run_Carry' : 'Idle') : pl.hose ? 'Shoot_OneHanded' : pl.moving ? 'Run' : 'Idle', dt);   // 사람 모형의 동작
+  const hv = k.rig ? bodySpeed(k, pl.x, pl.y, dt) : 0, hloco = hv < 120 ? 'Walk' : 'Run';
+  if (k.rig) rigPlay(k, pl.stunT > 0 ? 'RecieveHit' : tr.riding || ride || fly || carRide ? 'SitDown' : pl.winT > 0 ? 'Victory' : pl.chopT > 0 ? 'Chop' : pl.pullT > 0 ? 'PickUp' : pl.fishing || pl.netting ? (pl.reelT > 0 ? 'SwordSlash' : 'Hose') : work ? (work.tapT > 0 ? 'Punch' : 'PickUp') : pl.swingT > 0 ? 'SwordSlash' : pl.carry ? (pl.moving ? 'Run_Carry' : 'Idle') : pl.hose ? (pl.moving ? 'Hose' + hloco : 'Hose') : pl.moving ? hloco : 'Idle', dt, pl.moving && !pl.carry && !work && !(pl.swingT > 0) ? gaitRate(k, hloco, hv) : 1);   // 사람 모형의 동작
   turn(k.g, faceTo(pl.ax, pl.ay), Math.min(1, dt * 12)); k.g.position.set(pl.x, boat.riding ? 16 : fly ? 146 : ride ? ride.sp.r * 1.5 : carRide ? CARS[carRide].h : tr.riding ? 46 : 0, pl.y); k.legs[0].rotation.z = sw; k.legs[1].rotation.z = -sw;
   if (hold) k.arms[0].rotation.z = k.arms[1].rotation.z = work ? 1.2 + Math.sin(gt * 18) * .4 : pl.carry === 'hay' ? 1.5 : 2.9; else if (pl.hose) { k.arms[0].rotation.z = 1.5; k.arms[1].rotation.z = 1.3; } else { k.arms[0].rotation.z = -sw; k.arms[1].rotation.z = sw; }
   k.inner.position.y = pl.moving ? Math.abs(Math.sin(pl.phase)) * 2 : 0; k.shadow.visible = false;
@@ -4011,7 +4120,7 @@ function render3D(dt) {
   world3.birdM.forEach((s, i) => { const b = birds[i], m = slotUse(world3.birdM, i, b && state !== 'title' ? 'bird' : null); if (!m) return; const fl = b.st !== 'peck'; animWild(b, m, dt, fl); m.g.position.set(b.x, fl ? b.h : 0, b.y); m.inner.rotation.z = fl ? .15 : -.35 * Math.max(0, Math.sin(gt * 11 + i)); });
   for (const w of workers) {   // 일꾼
     if (!w.md) { const k = w.md = makeWorker(w) || makeKid(), col = JOBS[w.job].col; M(G.cyl, col, 23, 3, 23, 0, 13, 0, k.head); M(G.cone, col, 13, 13, 13, 0, 21, 0, k.head); M(G.cyl, col, 14.6, 15, 14.1, 0, 46, 0, k.inner); k.shadow.visible = false; sh(k.inner); k.g.scale.setScalar(.92); scene.add(k.g); w.spr = sprite('🌾', k.g, 26); w.spr.position.set(0, 150, 0); w.sprCh = '🌾'; }
-    const k = w.md, working = w.st === 'work', sw = w.moving ? Math.sin(w.phase) * .7 : 0; if (k.rig) rigPlay(k, working ? 'PickUp' : w.moving ? 'Walk' : 'Idle', dt); k.g.visible = state !== 'title'; k.g.position.set(w.x, 0, w.y); turn(k.g, faceTo(w.fx, w.fy), Math.min(1, dt * 12)); k.legs[0].rotation.z = sw; k.legs[1].rotation.z = -sw;
+    const k = w.md, working = w.st === 'work', sw = w.moving ? Math.sin(w.phase) * .7 : 0; if (k.rig) rigPlay(k, working ? 'PickUp' : w.moving ? 'Walk' : 'Idle', dt, w.moving && !working ? gaitRate(k, 'Walk', bodySpeed(k, w.x, w.y, dt)) : 1); k.g.visible = state !== 'title'; k.g.position.set(w.x, 0, w.y); turn(k.g, faceTo(w.fx, w.fy), Math.min(1, dt * 12)); k.legs[0].rotation.z = sw; k.legs[1].rotation.z = -sw;
     k.arms[0].rotation.z = k.arms[1].rotation.z = working ? 1.2 + Math.sin(gt * 18) * .4 : 0; if (!working) { k.arms[0].rotation.z = -sw; k.arms[1].rotation.z = sw; } k.inner.position.y = working ? -8 + Math.sin(gt * 12) * 1.5 : w.moving ? Math.abs(Math.sin(w.phase)) * 2 : 0;
     const ch = w.tgt ? w.tgt.e : w.st === 'rest' ? '💤' : ''; w.spr.visible = !!ch; if (ch && w.sprCh !== ch) { w.sprCh = ch; w.spr.material.map = sprCache[ch] || sprite(ch, null, 1).material.map; w.spr.material.needsUpdate = true; } }
   syncDecor(); syncCamps(); syncDogs(); animLand();

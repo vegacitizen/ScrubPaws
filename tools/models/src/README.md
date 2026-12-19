@@ -40,3 +40,7 @@ FBX → GLB는 three.js(0.160)의 FBXLoader로 읽어 GLTFExporter로 내보냈�
 ## npm `@netforge/asset-library-files` 0.2.0 (트랙터 · 사슴 2종 · 여우 · 늑대)
 
 묶음의 `NOTICE`에 따르면 `library/`의 파일은 모두 CC0 1.0 원본을 줄인 사본이다. 동물은 Quaternius가 Poly Pizza에 올린 모형(각 모형 페이지에 Public Domain(CC0) 표기)이고, 탈것은 Kenney의 Car Kit 등(각 압축 파일의 License.txt에 CC0)이다. 같은 NOTICE에 "Quaternius's pack pages state License CC0"라고 적혀 있어, License.txt가 없던 `Gun_*.glb`(Animated FPS Guns)도 같은 조건으로 본다. 원본 페이지를 직접 열어 확인한 것은 아니다.
+
+## 사람 동작 묶음 `app/src/main/assets/pack_anim.js` (Mixamo)
+
+`tools/anim/build_anim.sh`가 Mixamo(Adobe)에서 받은 동작 FBX(Breathing Idle, Walking, Running, Gunplay, Sword And Shield Slash, Walking Hit Reaction, Defeated)를 뼈 이름만 바꿔 하나의 glb로 묶은 것이다. 스킨(모형)은 들어 있지 않다. 원본 FBX는 저장소에 넣지 않는다. Mixamo 동작은 게임에 넣어 배포할 수 있지만 원본 파일 자체를 따로 재배포할 수는 없는 것으로 알고 있으며, 약관을 직접 다시 확인한 것은 아니다. 게임에서는 Idle · Walk · Run · RecieveHit · Shoot_OneHanded(팔 자세)만 쓴다.
