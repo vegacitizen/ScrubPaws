@@ -948,3 +948,10 @@ v5.0.0의 공룡 값과 먹이 규칙은 이 절의 내용으로 바뀌었어요
 - 사람: Mixamo 동작 묶음(`pack_anim.js`)의 Idle · Walk · Run · RecieveHit을 사람 뼈대에 옮겨 쓴다(`mixRetarget`). 걸음 빠르기는 실제 이동 속도에 맞춘다(`gaitRate`). 도끼질 · 둘러보기 · 숨쉬기는 동작 위에 뼈 회전을 덧입힌다(`rigPlay`, `boneTurn`).
 - 동물: 걷는 동작이 없는 양 · 돼지는 다리뼈를 직접 흔들고(`gaitBones`), 뼈대가 없는 염소 · 기린은 꼭짓점 셰이더로 다리와 목을 움직인다(`shear`).
 - 자세한 내용은 `release-notes/v8.17.0.md`.
+
+## v8.18.0 손에 쥔 도구와 실제 같은 덩치
+
+- 도구는 오른손 뼈에 붙는다(`handGrip`). 도구를 쓰는 팔 자세는 동작 위에 뼈가 가리킬 방향을 정해 덧입힌다(`heroArms`, `limbAim`, `aimBone`). 탈것에 앉은 자세도 같은 방식이다(`sitPose`, `SIT_DIR`, `RIDE_DIR`).
+- 동물의 덩치는 종마다의 배율(`BODY_K`)에 유전(`gene`) · 영양(`nut`) · 환경(`env`)을 곱한다(`bodySize`, `growBody`, `rollGene`). 부딪힘 범위는 그대로다.
+- 앞머리가 눈을 가리면 눈 위로 걷어 올린다(`fringeUp`).
+- 자세한 내용은 `release-notes/v8.18.0.md`.

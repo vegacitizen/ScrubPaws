@@ -586,7 +586,7 @@ function addHorn(m, id) {                  // 유니콘의 뿔: 머리뼈에 붙
   let head = null; m.g.traverse(o => { if (o.isBone && o.name === 'Head') head = o; }); if (!head) return; const h = packRig(id).h, ws = new THREE.Vector3(); m.g.updateMatrixWorld(true); head.getWorldScale(ws); const k = m.g.children[0].scale.x / ws.x, horn = M(lowGeo().cone, glossy('#ffd24a'), h * .04 * k, h * .32 * k, h * .04 * k, 0, h * .06 * k, h * .14 * k, head); horn.rotation.x = 1.57; horn.castShadow = true;
 }
 const SIT_DIR = { UpperArm: [.25, -.72, .64], LowerArm: [-.12, -.2, .97], UpperLeg: [.5, -.28, .82], LowerLeg: [.12, -.97, .2] };   // 탈것에 앉은 자세: 뼈가 가리킬 방향(모형 기준, 왼쪽 팔다리. 오른쪽은 좌우를 뒤집는다)
-const RIDE_DIR = { UpperArm: [.16, -.9, .4], LowerArm: [-.22, -.38, .9], UpperLeg: [.62, -.5, .6], LowerLeg: [.1, -.82, -.56] };   // 동물 등에 걸터앉은 자세: 다리를 벌려 몸통을 감싸고 고삐를 쥔다
+const RIDE_DIR = { UpperArm: [.1, -.95, .3], LowerArm: [-.3, -.48, .82], UpperLeg: [.62, -.5, .6], LowerLeg: [.1, -.82, -.56] };   // 동물 등에 걸터앉은 자세: 다리를 벌려 몸통을 감싸고 고삐를 쥔다
 function aimBone(root, bone, tip, dir) {   // 뼈가 tip 쪽을 가리키는 방향을 dir(모형 기준)로 돌린다
   const A = aimBone, a = A.a || (A.a = new THREE.Vector3()), b = A.b || (A.b = new THREE.Vector3()), q = A.q || (A.q = new THREE.Quaternion()), pq = A.pq || (A.pq = new THREE.Quaternion()), rq = A.rq || (A.rq = new THREE.Quaternion());
   bone.updateWorldMatrix(true, true); bone.getWorldPosition(a); tip.getWorldPosition(b); b.sub(a).normalize(); root.getWorldQuaternion(rq); a.copy(dir).applyQuaternion(rq).normalize(); q.setFromUnitVectors(b, a); bone.parent.getWorldQuaternion(pq);
@@ -597,10 +597,10 @@ function limbAim(m, i, D) { const x = m.rig, q = x.limbs[i], d = limbAim.d || (l
 const mix3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t], ease = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 function heroArms(m, name, up) {           // 주인공이 도구를 쓰는 팔 자세. 돌려주는 값은 허리를 굽히는 정도. x.toolDir: 도구 자루가 설 방향 [오른쪽, 위, 앞]
   const x = m.rig; x.toolDir = null; if (!x.limbs || name === 'SitDown' || name === 'RecieveHit' || name === 'Victory' || name === 'PickUp' || name === 'Punch' || name === 'Run_Carry' || pl.carry) return 0; const t = pl.tool;
-  if (name === 'Chop') { limbAim(m, 4, mix3([.2, -.35, .9], [.6, .62, .3], up)); limbAim(m, 5, mix3([-.1, -.62, .78], [.3, .93, -.15], up)); x.toolDir = mix3([0, -.32, .95], [.28, .8, -.5], up); return 0; }   // 한 손으로 머리 옆을 지나 내리찍는다(큰 머리를 뚫지 않게)
+  if (name === 'Chop') { limbAim(m, 4, mix3([.2, -.55, .8], [.6, .62, .3], up)); limbAim(m, 5, mix3([-.1, -.32, .94], [.3, .93, -.15], up)); limbAim(m, 0, [.25, -.8, .5]); limbAim(m, 1, mix3([-.25, -.5, .83], [-.1, -.05, .99], up)); x.toolDir = mix3([0, -.32, .95], [.28, .8, -.5], up); return 0; }   // 한 손으로 머리 옆을 지나 내리찍는다(큰 머리를 뚫지 않게)
   if (pl.digT > 0) { const p = 1 - pl.digT / .55, a = ease(p / .4), b = ease((p - .45) / .55); limbAim(m, 4, mix3([.15, -.8, .5], [.1, -.62, .78], a)); limbAim(m, 5, mix3(mix3([-.1, -.7, .7], [-.15, -.88, .45], a), [-.1, -.15, .98], b)); limbAim(m, 0, [-.05, -.7, .7]); limbAim(m, 1, mix3([-.6, -.55, .58], [-.6, -.1, .8], b)); x.toolDir = mix3([0, .9, -.45], [0, .3, -.95], b); return .6 * a - .5 * b; }   // 삽질: 굽혀 찔러 넣고 퍼 올린다
-  if (name === 'Hose' || name === 'HoseWalk' || name === 'HoseRun') { if (pl.hose) { const w = Math.sin(gt * 5.5) * .05; limbAim(m, 4, [.06, -.9, .42]); limbAim(m, 5, [-.12 + w, -.06, .99]); } else if (pl.fishing || pl.netting) { limbAim(m, 4, [.1, -.8, .55]); limbAim(m, 5, [-.1, .25, .96]); } return 0; }
-  if (t === 'torch' && pl.swingT > 0) { const w = Math.sin(gt * 10); limbAim(m, 4, [.35, -.15, .92]); limbAim(m, 5, [w * .65, .5, .6]); x.toolDir = [w * .6, .72, .35]; return 0; }   // 횃불 휘젓기: 머리 앞에서 좌우로
+  if (name === 'Hose' || name === 'HoseWalk' || name === 'HoseRun') { if (pl.hose) { const w = Math.sin(gt * 5.5) * .05; limbAim(m, 4, [.1, -.62, .78]); limbAim(m, 5, [-.16 + w, .22, .96]); } else if (pl.fishing || pl.netting) { limbAim(m, 4, [.1, -.8, .55]); limbAim(m, 5, [-.1, .25, .96]); } return 0; }
+  if (t === 'torch' && pl.swingT > 0) { const w = Math.sin(gt * 9); limbAim(m, 4, [.6, -.2, .77]); limbAim(m, 5, [.4 + w * .45, .2 - w * .5, .75]); x.toolDir = [.35 + w * .5, .55 - w * .45, .45]; return 0; }   // 횃불 휘젓기: 머리 앞에서 좌우로
   if (pl.swingT > 0) return 0;
   if (t === 'torch') { limbAim(m, 4, [.34, -.55, .76]); limbAim(m, 5, [.18, .4, .9]); x.toolDir = [.18, .93, .3]; }   // 횃불은 얼굴에서 떼어 앞으로 내밀어 든다
   else if (t === 'gun') { limbAim(m, 4, [.1, -.86, .5]); limbAim(m, 5, [-.3, -.18, .94]); limbAim(m, 0, [0, -.62, .78]); limbAim(m, 1, [-.55, .02, .83]); }   // 총은 두 손으로 앞에 든다
@@ -615,7 +615,7 @@ function rigPlay(m, name, dt, rate) { const x = m.rig, a = x.acts[name] || x.act
   if (x.eyes && x.eyes.length) { const bl = Math.sin(gt * 1.15 + x.seed) > .985 ? .12 : 1; for (const e of x.eyes) e.scale.y = e.userData.sy * bl; }
   const still = name === 'Idle' || name === 'Hose', chop = name === 'Chop';
   if (x.head) boneTurn(x.head, x.headAx, still ? Math.sin(gt * .55 + x.seed) * .32 * (Math.sin(gt * .17 + x.seed * 2) > -.2 ? 1 : .2) : 0, x.headSx, name === 'PickUp' && a ? -Math.sin(Math.min(1, a.time / a.getClip().duration) * PI) * .8 : 0);   // 서 있을 때 가끔 둘러보고, 주울 때는 고개를 든다
-  let up = 0; if (chop) { const p = (gt * 1.15) % 1; const e = p / .46, d = (p - .46) / .12, h = (p - .58) / .42; up = p < .46 ? e * e * (3 - 2 * e) : p < .58 ? 1 - d * d : -.3 * Math.sin(h * PI) * (1 - h) * (1 - h); }   // 도끼질: 머리 위로 들었다가 앞으로 내리친다
+  let up = 0; if (chop) { const p = (gt * 1.15) % 1; const e = p / .46, d = (p - .46) / .12, h = (p - .58) / .42; up = p < .46 ? e * e * (3 - 2 * e) : p < .58 ? 1 - d * d : .3 * Math.sin(Math.min(1, h * 1.6) * PI) * (1 - h); }   // 도끼질: 머리 위로 들었다가 앞으로 내리친다
   const bend = m === plM ? heroArms(m, name, up) : 0, hero = m === plM && x.limbs;
   if (x.torso) boneTurn(x.torso.b, x.torso.sx, chop ? (.42 - .6 * up) : bend ? bend : still ? Math.sin(gt * 1.9 + x.seed) * .03 : 0, x.torso.fx, still ? Math.sin(gt * .6 + x.seed) * .04 : 0);   // 서 있을 때 숨쉬고 몸무게를 옮긴다
   if (x.arms && !(hero && chop)) for (const q of x.arms) boneTurn(q.b, q.ax, chop ? -q.s * .3 * (1 - up * .6) : 0, q.sx, chop ? -(.75 + 2 * up) : 0);
@@ -676,7 +676,7 @@ function handGrip(tk, sw, dt) {             // 사람 모형이면 오른손 뼈
   else H.t.set(pl.ax * .22, 1, pl.ay * .22).normalize();
   if (x.toolDir) { const D = x.toolDir; H.sd.crossVectors(H.fw, UP3).normalize(); H.t.set(0, D[1], 0).addScaledVector(H.sd, D[0]).addScaledVector(H.fw, D[2]).normalize(); }                                                                                            // 들고 다닐 때: 조금 앞으로 기울여 세워 든다
   H.sd.crossVectors(H.fw, H.t).normalize(); H.fw.crossVectors(H.t, H.sd).normalize(); H.m.makeBasis(H.fw, H.t, H.sd); H.tq.setFromRotationMatrix(H.m); H.q.slerp(H.tq, H.init ? Math.min(1, dt * 18) : 1); H.init = 1; H.u.set(0, 1, 0).applyQuaternion(H.q);
-  H.gy = TOOL_GRIP[tk.slice(0, 3) === 'gun' ? 'gun' : tk] || 10; return H;
+  H.gy = TOOL_GRIP[tk.slice(0, 3) === 'gun' ? 'gun' : tk] || 10; if (tk === 'shovel' && !(pl.digT > 0)) H.gy = 33; return H;
 }
 const UP3 = new THREE.Vector3(0, 1, 0);
 function toolModel(k) {
@@ -4160,7 +4160,7 @@ function syncKid(dt) {
   const k = plM, sw = pl.moving && !tr.riding && !ride && !carRide ? Math.sin(pl.phase) * .7 : 0, hold = !!pl.carry || !!work;
   const hv = k.rig ? bodySpeed(k, pl.x, pl.y, dt) : 0, hloco = hv < 120 ? 'Walk' : 'Run';
   if (k.rig) rigPlay(k, pl.stunT > 0 ? 'RecieveHit' : tr.riding || ride || fly || carRide ? 'SitDown' : pl.winT > 0 ? 'Victory' : pl.chopT > 0 ? 'Chop' : pl.pullT > 0 ? 'PickUp' : pl.fishing || pl.netting ? (pl.reelT > 0 ? 'SwordSlash' : 'Hose') : work ? (work.tapT > 0 ? 'Punch' : 'PickUp') : pl.swingT > 0 ? 'SwordSlash' : pl.carry ? (pl.moving ? 'Run_Carry' : 'Idle') : pl.hose ? (pl.moving ? 'Hose' + hloco : 'Hose') : pl.moving ? hloco : 'Idle', dt, pl.moving && !pl.carry && !work && !(pl.swingT > 0) ? gaitRate(k, hloco, hv) : 1);   // 사람 모형의 동작
-  turn(k.g, faceTo(pl.ax, pl.ay), Math.min(1, dt * 12)); { const rb = ride && k.rig && ride.md ? (ride.md.top || 0) * (ride.md.sc || 1) * .03 : 0; k.g.position.set(pl.x - pl.ax * rb, boat.riding ? 16 : fly ? 146 : ride ? ride.sp.r * 1.5 * (ride.md && ride.md.sc || 1) * (k.rig ? .9 : 1) + (k.rig && pl.moving ? Math.abs(Math.sin(pl.phase)) * 2.2 : 0) : carRide ? CARS[carRide].h : tr.riding ? 46 : 0, pl.y - pl.ay * rb); } k.legs[0].rotation.z = sw; k.legs[1].rotation.z = -sw;
+  turn(k.g, faceTo(pl.ax, pl.ay), Math.min(1, dt * 12)); { const rb = ride && k.rig && ride.md ? (ride.md.top || 0) * (ride.md.sc || 1) * .03 : 0; k.g.position.set(pl.x - pl.ax * rb, boat.riding ? 16 : fly ? 146 : ride ? ride.sp.r * 1.5 * (ride.md && ride.md.sc || 1) * (k.rig ? .9 : 1) + (k.rig && pl.moving ? Math.abs(Math.sin(pl.phase)) * 3.5 : 0) : carRide ? CARS[carRide].h : tr.riding ? 46 : 0, pl.y - pl.ay * rb); } k.legs[0].rotation.z = sw; k.legs[1].rotation.z = -sw;
   if (hold) k.arms[0].rotation.z = k.arms[1].rotation.z = work ? 1.2 + Math.sin(gt * 18) * .4 : pl.carry === 'hay' ? 1.5 : 2.9; else if (pl.hose) { k.arms[0].rotation.z = 1.5; k.arms[1].rotation.z = 1.3; } else { k.arms[0].rotation.z = -sw; k.arms[1].rotation.z = sw; }
   k.inner.position.y = pl.moving ? Math.abs(Math.sin(pl.phase)) * 2 : 0; k.shadow.visible = false;
   gearM.visible = pl.carry === 'gear'; if (gearM.visible) { gearM.position.set(pl.x + pl.ax * 22, 104, pl.y + pl.ay * 22); gearM.rotation.y = k.g.rotation.y + PI / 2; }
