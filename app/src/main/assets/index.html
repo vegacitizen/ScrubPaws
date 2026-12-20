@@ -618,7 +618,7 @@ function rigPlay(m, name, dt, rate) { const x = m.rig, a = x.acts[name] || x.act
   let up = 0; if (chop) { const p = (gt * 1.15) % 1; const e = p / .46, d = (p - .46) / .12, h = (p - .58) / .42; up = p < .46 ? e * e * (3 - 2 * e) : p < .58 ? 1 - d * d : .3 * Math.sin(Math.min(1, h * 1.6) * PI) * (1 - h); }   // 도끼질: 머리 위로 들었다가 앞으로 내리친다
   const bend = m === plM ? heroArms(m, name, up) : 0, hero = m === plM && x.limbs;
   if (x.torso) boneTurn(x.torso.b, x.torso.sx, chop ? (.42 - .6 * up) : bend ? bend : still ? Math.sin(gt * 1.9 + x.seed) * .03 : 0, x.torso.fx, still ? Math.sin(gt * .6 + x.seed) * .04 : 0);   // 서 있을 때 숨쉬고 몸무게를 옮긴다
-  if (x.arms && !(hero && chop)) for (const q of x.arms) boneTurn(q.b, q.ax, chop ? -q.s * .3 * (1 - up * .6) : 0, q.sx, chop ? -(.75 + 2 * up) : 0);
+  if (x.arms && !(hero && x.keptN)) for (const q of x.arms) boneTurn(q.b, q.ax, chop ? -q.s * .3 * (1 - up * .6) : 0, q.sx, chop ? -(.75 + 2 * up) : 0);
   if (name === 'SitDown') sitPose(m);
   if (x.aim && !hero && (name === 'HoseWalk' || name === 'HoseRun')) { const b = x.aim.b; b.quaternion.copy(relQ(m.g, b.parent).invert().multiply(x.aim.q)); }   // 걷거나 뛰어도 겨눈 팔은 흔들리지 않는다
 }
