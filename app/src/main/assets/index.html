@@ -586,6 +586,7 @@ function addHorn(m, id) {                  // 유니콘의 뿔: 머리뼈에 붙
   let head = null; m.g.traverse(o => { if (o.isBone && o.name === 'Head') head = o; }); if (!head) return; const h = packRig(id).h, ws = new THREE.Vector3(); m.g.updateMatrixWorld(true); head.getWorldScale(ws); const k = m.g.children[0].scale.x / ws.x, horn = M(lowGeo().cone, glossy('#ffd24a'), h * .04 * k, h * .32 * k, h * .04 * k, 0, h * .06 * k, h * .14 * k, head); horn.rotation.x = 1.57; horn.castShadow = true;
 }
 const SIT_DIR = { UpperArm: [.25, -.72, .64], LowerArm: [-.12, -.2, .97], UpperLeg: [.5, -.28, .82], LowerLeg: [.12, -.97, .2] };   // 탈것에 앉은 자세: 뼈가 가리킬 방향(모형 기준, 왼쪽 팔다리. 오른쪽은 좌우를 뒤집는다)
+const RIDE_DIR = { UpperArm: [.2, -.8, .56], LowerArm: [-.1, -.25, .96], UpperLeg: [.55, -.42, .72], LowerLeg: [.08, -.99, -.1] };   // 동물 등에 걸터앉은 자세: 다리를 벌려 몸통을 감싸고 고삐를 쥔다
 function aimBone(root, bone, tip, dir) {   // 뼈가 tip 쪽을 가리키는 방향을 dir(모형 기준)로 돌린다
   const A = aimBone, a = A.a || (A.a = new THREE.Vector3()), b = A.b || (A.b = new THREE.Vector3()), q = A.q || (A.q = new THREE.Quaternion()), pq = A.pq || (A.pq = new THREE.Quaternion()), rq = A.rq || (A.rq = new THREE.Quaternion());
   bone.updateWorldMatrix(true, true); bone.getWorldPosition(a); tip.getWorldPosition(b); b.sub(a).normalize(); root.getWorldQuaternion(rq); a.copy(dir).applyQuaternion(rq).normalize(); q.setFromUnitVectors(b, a); bone.parent.getWorldQuaternion(pq);
@@ -593,7 +594,7 @@ function aimBone(root, bone, tip, dir) {   // 뼈가 tip 쪽을 가리키는 방
 }
 function sitPose(m) {                      // 앉기 동작 위에 팔다리를 고쳐 놓는다: 허벅지는 앞으로 벌리고, 팔은 굽혀 앞으로(고삐 · 운전대를 쥔 모습)
   const x = m.rig, L = x.limbs; if (!L) return; const d = sitPose.d || (sitPose.d = new THREE.Vector3()), v = sitPose.v || (sitPose.v = new THREE.Vector3());
-  for (const q of L) { const D = SIT_DIR[q.k]; d.set(D[0] * q.s, D[1], D[2]).normalize(); if (q.foot) { q.b.updateWorldMatrix(true, false); q.foot.updateWorldMatrix(true, false); q.b.getWorldPosition(v); if (!q.len) q.len = q.foot.getWorldPosition(new THREE.Vector3()).distanceTo(v); }
+  for (const q of L) { const D = (m === plM && ride ? RIDE_DIR : SIT_DIR)[q.k]; d.set(D[0] * q.s, D[1], D[2]).normalize(); if (q.foot) { q.b.updateWorldMatrix(true, false); q.foot.updateWorldMatrix(true, false); q.b.getWorldPosition(v); if (!q.len) q.len = q.foot.getWorldPosition(new THREE.Vector3()).distanceTo(v); }
     aimBone(x.root, q.b, q.tip, d); if (q.foot) { q.b.updateWorldMatrix(true, false); q.b.getWorldPosition(v); d.applyQuaternion(x.root.getWorldQuaternion(aimBone.rq)).normalize(); v.addScaledVector(d, q.len); q.foot.position.copy(q.foot.parent.worldToLocal(v)); } }
 }
 function rigPlay(m, name, dt, rate) { const x = m.rig, a = x.acts[name] || x.acts.Idle || x.acts.idle; if (a && x.cur !== a) { if (name === 'SitDown') { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; } a.reset().fadeIn(.22).play(); if (x.cur) x.cur.fadeOut(.22); x.cur = a; } if (a) a.timeScale = rate || 1; x.mixer.update(dt);
@@ -4143,7 +4144,7 @@ function syncKid(dt) {
   const k = plM, sw = pl.moving && !tr.riding && !ride && !carRide ? Math.sin(pl.phase) * .7 : 0, hold = !!pl.carry || !!work;
   const hv = k.rig ? bodySpeed(k, pl.x, pl.y, dt) : 0, hloco = hv < 120 ? 'Walk' : 'Run';
   if (k.rig) rigPlay(k, pl.stunT > 0 ? 'RecieveHit' : tr.riding || ride || fly || carRide ? 'SitDown' : pl.winT > 0 ? 'Victory' : pl.chopT > 0 ? 'Chop' : pl.pullT > 0 ? 'PickUp' : pl.fishing || pl.netting ? (pl.reelT > 0 ? 'SwordSlash' : 'Hose') : work ? (work.tapT > 0 ? 'Punch' : 'PickUp') : pl.swingT > 0 ? 'SwordSlash' : pl.carry ? (pl.moving ? 'Run_Carry' : 'Idle') : pl.hose ? (pl.moving ? 'Hose' + hloco : 'Hose') : pl.moving ? hloco : 'Idle', dt, pl.moving && !pl.carry && !work && !(pl.swingT > 0) ? gaitRate(k, hloco, hv) : 1);   // 사람 모형의 동작
-  turn(k.g, faceTo(pl.ax, pl.ay), Math.min(1, dt * 12)); k.g.position.set(pl.x, boat.riding ? 16 : fly ? 146 : ride ? ride.sp.r * 1.5 * (ride.md && ride.md.sc || 1) : carRide ? CARS[carRide].h : tr.riding ? 46 : 0, pl.y); k.legs[0].rotation.z = sw; k.legs[1].rotation.z = -sw;
+  turn(k.g, faceTo(pl.ax, pl.ay), Math.min(1, dt * 12)); { const rb = ride && k.rig && ride.md ? (ride.md.top || 0) * (ride.md.sc || 1) * .03 : 0; k.g.position.set(pl.x - pl.ax * rb, boat.riding ? 16 : fly ? 146 : ride ? ride.sp.r * 1.5 * (ride.md && ride.md.sc || 1) : carRide ? CARS[carRide].h : tr.riding ? 46 : 0, pl.y - pl.ay * rb); } k.legs[0].rotation.z = sw; k.legs[1].rotation.z = -sw;
   if (hold) k.arms[0].rotation.z = k.arms[1].rotation.z = work ? 1.2 + Math.sin(gt * 18) * .4 : pl.carry === 'hay' ? 1.5 : 2.9; else if (pl.hose) { k.arms[0].rotation.z = 1.5; k.arms[1].rotation.z = 1.3; } else { k.arms[0].rotation.z = -sw; k.arms[1].rotation.z = sw; }
   k.inner.position.y = pl.moving ? Math.abs(Math.sin(pl.phase)) * 2 : 0; k.shadow.visible = false;
   gearM.visible = pl.carry === 'gear'; if (gearM.visible) { gearM.position.set(pl.x + pl.ax * 22, 104, pl.y + pl.ay * 22); gearM.rotation.y = k.g.rotation.y + PI / 2; }
