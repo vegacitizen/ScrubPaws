@@ -955,3 +955,9 @@ v5.0.0의 공룡 값과 먹이 규칙은 이 절의 내용으로 바뀌었어요
 - 동물의 덩치는 종마다의 배율(`BODY_K`)에 유전(`gene`) · 영양(`nut`) · 환경(`env`)을 곱한다(`bodySize`, `growBody`, `rollGene`). 부딪힘 범위는 그대로다.
 - 앞머리가 눈을 가리면 눈 위로 걷어 올린다(`fringeUp`).
 - 자세한 내용은 `release-notes/v8.18.0.md`.
+
+## v8.19.0 새 걷기, 하늘, 잔상
+
+- 걷기: `tools/anim/make_walk.py`(Blender `bpy`)가 만든 `pack_walk.js`를 `blenderWalk`가 사람 뼈대에 옮긴다. 흔들림은 `noiseBones`(`vnoise`).
+- 하늘: `tools/sky/make_sky.py`(numpy, Pillow)가 직접 만든 고명암 하늘 `pack_sky.js`를 `makeSky`의 셰이더가 읽는다. 외부 사진 자료는 쓰지 않는다.
+- motion blur: `drawFrame`. 세기는 `MB_K`.

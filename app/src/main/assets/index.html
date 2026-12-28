@@ -159,6 +159,8 @@
 <script src="SkeletonUtils.js"></script>
 <script src="pack_models.js"></script>
 <script src="pack_anim.js"></script>
+<script src="pack_walk.js"></script>
+<script src="pack_sky.js"></script>
 <div id="pad" hidden>
  <div class="prow" id="quick">
   <button id="q0" class="pb qs" type="button" hidden></button>
@@ -429,12 +431,42 @@ function syncMotes(n, tx, tz) { const m = world3.motes, p = m.geometry.attribute
     p.setXYZ(i, tx + wx0 + Math.sin(gt * .9 + s[2] * 30) * 14, 26 + s[2] * 110 + Math.sin(gt * 1.3 + s[3] * 20) * 10, tz + wz0); const tw = Math.pow(Math.max(0, Math.sin(gt * (1 + s[3]) + s[0] * 40)), 3), b = n * tw + (1 - n) * .13 * (i % 2); c.setXYZ(i, b * (.75 + .25 * (1 - n)), b, b * (.3 + .6 * (1 - n))); }
   p.needsUpdate = true; c.needsUpdate = true; }
 const LC = {};
+/* 하늘: 직접 만든 HDRI(pack_sky.js, 색 + 밝기 배수)를 카메라를 따라다니는 둥근 막에 입힌다. 밤 · 노을 · 날씨는 셰이더에서 섞는다 */
+let skyM = null;
+function makeSky() {
+  const S = window.PACK_SKY; if (!S) return null;
+  const tex = new THREE.Texture(), img = new Image(); tex.wrapS = THREE.RepeatWrapping; tex.generateMipmaps = false; tex.minFilter = tex.magFilter = THREE.LinearFilter; img.onload = () => { tex.image = img; tex.needsUpdate = true; u.uOn.value = 1; }; img.src = S.png;
+  const u = { uSky: { value: tex }, uOn: { value: 0 }, uDay: { value: 1 }, uFlat: { value: 0 }, uDusk: { value: 0 }, uT: { value: 0 }, uBg: { value: new THREE.Color() }, uFog: { value: new THREE.Color() }, uTint: { value: new THREE.Color(1, 1, 1) }, uEl: { value: new THREE.Vector2(S.el0 * PI / 180, S.el1 * PI / 180) } };
+  const m = new THREE.Mesh(new THREE.SphereGeometry(4000, 32, 16), new THREE.ShaderMaterial({ uniforms: u, side: THREE.BackSide, depthTest: false, depthWrite: false, fog: false,
+    vertexShader: 'varying vec3 vD; void main() { vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `uniform sampler2D uSky; uniform float uOn, uDay, uFlat, uDusk, uT; uniform vec3 uBg, uFog, uTint; uniform vec2 uEl; varying vec3 vD;
+      float hs(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      void main() {
+        vec3 d = normalize(vD); float el = asin(clamp(d.y, -1.0, 1.0)), az = atan(d.x, -d.z), t = clamp((el - uEl.x) / (uEl.y - uEl.x), 0.002, 0.998), x = az / 6.2831853 + 0.5 + uT * 0.0012;
+        vec3 c = texture2D(uSky, vec2(x, 0.5 + t * 0.5)).rgb; float mm = texture2D(uSky, vec2(x, t * 0.5)).r; vec3 day = c * c * (mm * 8.0) * uOn + uBg * (1.0 - uOn);
+        day = day / (1.0 + max(day - 0.8, 0.0)); day *= uTint;
+        float cl = clamp(dot(day, vec3(0.33)), 0.0, 1.0); day = mix(day, uBg * (0.82 + 0.4 * cl), uFlat);
+        vec3 night = mix(uFog, uBg * 0.7, smoothstep(0.0, 0.5, el)); vec2 g = vec2(az * 260.0, el * 260.0), id = floor(g); float st = step(0.985, hs(id)) * smoothstep(0.35, 0.0, length(fract(g) - 0.5)) * (0.6 + 0.4 * sin(uT * 2.0 + hs(id + 7.0) * 40.0));
+        night += vec3(st) * smoothstep(0.02, 0.12, el);
+        vec3 col = mix(night, day, uDay); col = mix(col, vec3(0.9, 0.32, 0.1), uDusk * 0.55 * (1.0 - smoothstep(0.0, 0.35, el)));
+        col = mix(uFog, col, smoothstep(-0.015, 0.035, el));
+        gl_FragColor = vec4(col, 1.0);
+        #include <encodings_fragment>
+      }` }));
+  m.frustumCulled = false; m.renderOrder = -10; scene.add(m); return m;
+}
+function syncSky(dk, g) {
+  if (skyM === null) skyM = makeSky() || false; if (!skyM) return; const u = skyM.material.uniforms;
+  skyM.position.copy(cam3.position); u.uDay.value = dk; u.uDusk.value = Math.min(1, g); u.uT.value = gt; u.uBg.value.copy(scene.background); u.uFog.value.copy(scene.fog.color);
+  u.uFlat.value = /^(rain|drizzle|hail)$/.test(wx) ? .9 : wx === 'wind' ? .2 : 0; u.uTint.value.setRGB(1, wx === 'hot' ? .95 : 1, wx === 'hot' ? .84 : 1);
+}
 function lightScene(n, L, tx, tz) {       // 낮 · 노을 · 밤의 빛 색과 해의 방향, 안개
   if (!LC.t) { for (const [k, v] of Object.entries({ sunD: '#fff0d2', sunG: '#ff9040', sunN: '#8fa8ff', skyD: '#fff6dc', skyN: '#7890e0', gndD: '#a8e6a0', gndN: '#2a3a66', dusk: '#f08a50', haze: '#e6f6ff' })) LC[k] = new THREE.Color(v); LC.t = new THREE.Color(); LC.a = new THREE.Vector3(); LC.b = new THREE.Vector3(); LC.c = new THREE.Vector3(); }
   const dk = 1 - n, g = 4 * n * dk, bg = scene.background;
   hemi.intensity = .26 + (.7 * L[4] - .26) * dk; sun.intensity = .1 + (.86 * L[3] - .1) * dk + .12 * g;
   sun.color.copy(LC.sunD).lerp(LC.sunN, n).lerp(LC.sunG, g * .85); hemi.color.copy(LC.skyD).lerp(LC.skyN, n).lerp(LC.dusk, g * .3); hemi.groundColor.copy(LC.gndD).lerp(LC.gndN, n);
-  bg.setRGB(.06 + (L[0] - .06) * dk, .1 + (L[1] - .1) * dk, .28 + (L[2] - .28) * dk).lerp(LC.dusk, g * .3); scene.fog.color.copy(bg).lerp(LC.haze, .5 * dk);
+  if (window.PACK_SKY) { const z = PACK_SKY.zenith; hemi.color.lerp(LC.t.setRGB(z[0], z[1], z[2]).multiplyScalar(1.2), .28 * dk); }   // 낮의 그늘빛에 하늘색을 섞는다
+  bg.setRGB(.06 + (L[0] - .06) * dk, .1 + (L[1] - .1) * dk, .28 + (L[2] - .28) * dk).lerp(LC.dusk, g * .3); scene.fog.color.copy(bg).lerp(LC.haze, .5 * dk); syncSky(dk, g);
   const p = isNight() ? .5 : clamp(clock / DAY_LEN, 0, 1), off = LC.a.set(-540 + 620 * p, 950 - 260 * (2 * p - 1) * (2 * p - 1), 520);   // 해는 아침에 왼쪽, 저녁에 오른쪽에서 비춘다
   const dir = LC.b.copy(off).normalize(), rt = LC.c.set(dir.z, 0, -dir.x).normalize(), ux = dir.y * rt.z, uy = dir.z * rt.x - dir.x * rt.z, uz = -dir.y * rt.x;
   const ta = 1800 / 2048, tb = 1400 / 2048, a = tx * rt.x + tz * rt.z, b = tx * ux + tz * uz, da = Math.round(a / ta) * ta - a, db = Math.round(b / tb) * tb - b;   // 그림자가 걸을 때 일렁이지 않게 텍셀에 맞춘다
@@ -551,7 +583,25 @@ function mixRetarget(pr) {
       FT.forEach((f, k) => { tracks.push(new THREE.VectorKeyframeTrack('Foot' + f.s + '.position', ts, flat(fp[k], f.b.parent)), new THREE.QuaternionKeyframeTrack('Foot' + f.s + '.quaternion', ts, fq[k])); });
       const nc = new THREE.AnimationClip(clip.name, clip.duration, tracks), at = pr.anims.findIndex(c => c.name === nc.name); if (at >= 0) { const old = pr.anims[at]; old.name = clip.name + '_q'; pr.anims[at] = nc; pr.anims.push(old); } else pr.anims.push(nc); }
     mx.uncacheRoot(mxa.scene); mxa.scene.updateMatrixWorld(true); pr.mix = 1; } catch (e) { console.error('mixRetarget', e); }
+  try { blenderWalk(pr); } catch (e) { console.error('blenderWalk', e); }
   try { humanClips(pr); } catch (e) { console.error('humanClips', e); }
+}
+function blenderWalk(pr) {                 // 걷기는 Blender 로 만든 동작(pack_walk.js)을 쓴다. 기준(바인드) 자세에서 돌아간 양을 이 뼈대에 옮긴다
+  const W = window.PACK_WALK; if (!W) return; const T = {}, sks = []; pr.root.traverse(o => { if (o.isBone && T[o.name] === undefined) T[o.name] = o; if (o.isSkinnedMesh) sks.push(o); });
+  const names = Object.keys(W.rot); if (names.some(n => !T[n])) return;
+  const rest = {}, m = new THREE.Matrix4(), P = new THREE.Vector3(), S = new THREE.Vector3();
+  for (const n of names) for (const sk of sks) { const i = sk.skeleton.bones.indexOf(T[n]); if (i < 0) continue; const q = new THREE.Quaternion(); m.copy(sk.skeleton.boneInverses[i]).invert().decompose(P, q, S); rest[n] = q; break; }
+  if (names.some(n => !rest[n])) return; pr.root.updateMatrixWorld(true);
+  const N = W.n, ts = new Float32Array(N), order = []; for (let i = 0; i < N; i++) ts[i] = W.dur * i / (N - 1);
+  pr.root.traverse(o => { if (W.rot[o.name] && o === T[o.name]) order.push(o.name); });
+  const rq = {}, out = {}, pos = {}, q = new THREE.Quaternion(), v = new THREE.Vector3(), foot0 = Math.min(...['FootL', 'FootR'].map(n => W.pos[n][1]));
+  for (const n of order) out[n] = new Float32Array(N * 4); for (const n in W.pos) pos[n] = new Float32Array(N * 3);
+  const idle = pr.anims.find(c => c.name === 'Idle'); let gy = foot0; if (idle) { const mx = new THREE.AnimationMixer(pr.root); mx.clipAction(idle).play(); mx.setTime(0); pr.root.updateMatrixWorld(true); gy = Math.min(T.FootL.getWorldPosition(v).y, T.FootR.getWorldPosition(v).y); mx.stopAllAction(); mx.uncacheRoot(pr.root); pr.root.updateMatrixWorld(true); }   // 발 높이는 서 있는 자세에 맞춘다
+  for (let i = 0; i < N; i++) {
+    for (const n of order) { const w = (rq[n] || (rq[n] = new THREE.Quaternion())).fromArray(W.rot[n], i * 4).multiply(rest[n]), par = T[n].parent; if (rq[par.name] && order.includes(par.name)) q.copy(rq[par.name]); else par.getWorldQuaternion(q); q.invert().multiply(w).toArray(out[n], i * 4); }
+    for (const n in W.pos) { v.fromArray(W.pos[n], i * 3); v.y += gy - foot0; T[n].parent.worldToLocal(v); v.toArray(pos[n], i * 3); } }
+  const tracks = order.map(n => new THREE.QuaternionKeyframeTrack(n + '.quaternion', ts, out[n])); for (const n in pos) tracks.push(new THREE.VectorKeyframeTrack(n + '.position', ts, pos[n]));
+  const clip = new THREE.AnimationClip('Walk', W.dur, tracks), at = pr.anims.findIndex(c => c.name === 'Walk'); if (at >= 0) pr.anims[at] = clip; else pr.anims.push(clip); (pr.gait || (pr.gait = {})).Walk = W.speed;   /* 디딘 발이 뒤로 가는 빠르기: 이 빠르기로 걸으면 미끄러지지 않는다 */
 }
 function humanClips(pr) {                  // 줍기는 허리를 덜 숙이게 고치고, 호스 · 낚싯대는 오른팔만 든 채 서거나 걷는 동작을 새로 짠다
   const by = n => pr.anims.find(c => c.name === n), pk = by('PickUp'), a = new THREE.Quaternion(), b = new THREE.Quaternion();
@@ -571,7 +621,7 @@ function gaitRef(def, name) {   // 모형 단위/초. 잴 수 없으면 0
       v = sum / 2 / clip.duration; } } catch (e) { }
   return G0[name] = v;
 }
-function gaitRate(m, name, speed) { const r = m.rig && m.rig.def ? gaitRef(m.rig.def, name) * m.rig.k : 0; return r > m.rig.k * m.rig.def.h * .2 ? clamp(speed / r, .5, 1.8) : 1; }
+function gaitRate(m, name, speed) { const r = m.rig && m.rig.def ? gaitRef(m.rig.def, name) * m.rig.k : 0; return r > m.rig.k * m.rig.def.h * .2 ? clamp(speed / r, .5, name === 'Walk' ? 2.1 : 1.8) : 1; }
 function bodySpeed(m, x, y, dt) { if (dt > 1e-4) { const v = Math.hypot(x - m.lx, y - m.ly) / dt; m.sv += (Math.min(v, 600) - m.sv) * Math.min(1, dt * 10); } m.lx = x; m.ly = y; return m.sv; }
 function rigClone(id, h, tint, animId) {   // animId: 뼈대가 같은 다른 모형의 동작을 빌려 쓴다(사람)
   const pr = packRig(id), ap = animId && animId !== id ? packRig(animId) : pr; if (!pr || !ap) return null; const root = THREE.SkeletonUtils.clone(pr.root), g = new THREE.Group(), fit = new THREE.Group(), off = new THREE.Group();
@@ -580,7 +630,7 @@ function rigClone(id, h, tint, animId) {   // animId: 뼈대가 같은 다른 �
   root.traverse(o => { if (o.isMesh) { o.material = mt; o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; } });
   const mixer = new THREE.AnimationMixer(root), acts = {}; for (const c of ap.anims) acts[c.name] = mixer.clipAction(c); const rig = { mixer, acts, cur: null, def: ap, k: h / pr.h, seed: Math.random() * 60, eyes: [] }; root.traverse(o => { if (o.name === 'eye') rig.eyes.push(o); });
   if (HUMAN_RE.test(id)) { const hd = boneNamed(root, 'Head'); if (hd) { rig.head = hd; rig.headAx = boneAxis(root, hd, [0, 1, 0]); rig.headSx = boneAxis(root, hd, [1, 0, 0]); } rig.root = root; { const B = n => boneNamed(root, n), L = []; for (const sd of ['L', 'R']) { const s = sd === 'L' ? 1 : -1; for (const [k, tip, foot] of [['UpperArm', 'LowerArm'], ['LowerArm', 'Fist'], ['UpperLeg', 'LowerLeg'], ['LowerLeg', 'Foot', 1]]) { const b = B(k + sd), t = B(tip + sd); if (b && t) L.push({ k, b, tip: t, s, foot: foot ? t : null }); } } if (L.length === 8) { const ul = L[0].b.getWorldPosition(new THREE.Vector3()), ur = L[4].b.getWorldPosition(new THREE.Vector3()), sx = new THREE.Vector3(1, 0, 0).applyQuaternion(root.getWorldQuaternion(new THREE.Quaternion())); if (ul.sub(ur).dot(sx) < 0) for (const q of L) q.s = -q.s; rig.limbs = L; } } const ua = boneNamed(root, 'UpperArmR'); if (ua && acts.Hose) { acts.Hose.play(); mixer.update(0); rig.aim = { b: ua, q: relQ(g, ua) }; acts.Hose.stop(); } const to = boneNamed(root, 'Torso'); if (to) rig.torso = { b: to, sx: boneAxis(root, to, [1, 0, 0]), fx: boneAxis(root, to, [0, 0, 1]) }; rig.arms = ['UpperArmL', 'UpperArmR'].map(n => boneNamed(root, n)).filter(Boolean).map(b => ({ b, ax: boneAxis(root, b, [0, 0, 1]), sx: boneAxis(root, b, [1, 0, 0]), s: Math.sign(b.getWorldPosition(new THREE.Vector3()).x - root.getWorldPosition(new THREE.Vector3()).x) || 1 })); }
-  return { g, rig, lx: 0, ly: 0, sv: 0 };
+  rig.root0 = root; return { g, rig, lx: 0, ly: 0, sv: 0 };
 }
 function addHorn(m, id) {                  // 유니콘의 뿔: 머리뼈에 붙여 고개를 따라 움직인다
   let head = null; m.g.traverse(o => { if (o.isBone && o.name === 'Head') head = o; }); if (!head) return; const h = packRig(id).h, ws = new THREE.Vector3(); m.g.updateMatrixWorld(true); head.getWorldScale(ws); const k = m.g.children[0].scale.x / ws.x, horn = M(lowGeo().cone, glossy('#ffd24a'), h * .04 * k, h * .32 * k, h * .04 * k, 0, h * .06 * k, h * .14 * k, head); horn.rotation.x = 1.57; horn.castShadow = true;
@@ -612,7 +662,17 @@ function sitPose(m) {                      // 앉기 동작 위에 팔다리를 
   for (const q of L) { const D = (m === plM && ride ? RIDE_DIR : SIT_DIR)[q.k]; keepBone(x, q.b); if (q.foot) keepBone(x, q.foot); d.set(D[0] * q.s, D[1], D[2]).normalize(); if (q.foot) { q.b.updateWorldMatrix(true, false); q.foot.updateWorldMatrix(true, false); q.b.getWorldPosition(v); if (!q.len) q.len = q.foot.getWorldPosition(new THREE.Vector3()).distanceTo(v); }
     aimBone(x.root, q.b, q.tip, d); if (q.foot) { q.b.updateWorldMatrix(true, false); q.b.getWorldPosition(v); d.applyQuaternion(x.root.getWorldQuaternion(aimBone.rq)).normalize(); v.addScaledVector(d, q.len); q.foot.position.copy(q.foot.parent.worldToLocal(v)); } }
 }
-function rigPlay(m, name, dt, rate) { const x = m.rig, a = x.acts[name] || x.acts.Idle || x.acts.idle; if (x.keptN) { for (let i = x.keptN - 1; i >= 0; i--) { const e = x.kept[i]; e.b.quaternion.copy(e.q); e.b.position.copy(e.p); } x.keptN = 0; } if (a && x.cur !== a) { if (name === 'SitDown') { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; } a.reset().fadeIn(.22).play(); if (x.cur) x.cur.fadeOut(.22); x.cur = a; } if (a) a.timeScale = rate || 1; x.mixer.update(dt);
+function vnoise(t, k) {                    // 매끄럽게 이어지는 잡음 -1..1. k 가 다르면 서로 다른 흐름
+  const i = Math.floor(t), f = t - i, h = n => { const v = Math.sin((n + k * 57.31) * 127.1) * 43758.5453; return (v - Math.floor(v)) * 2 - 1; }; return h(i) + (h(i + 1) - h(i)) * f * f * (3 - 2 * f);
+}
+function noiseBones(x, name) {              // 사람이 똑같은 동작을 되풀이해 보이지 않게 상체 · 머리 · 팔을 조금씩 흔든다
+  if (!x.head || !/^(Idle|Walk|Run|Run_Carry|HoseWalk|HoseRun|Hose)$/.test(name)) return;
+  const N = x.nz || (x.nz = ['Abdomen', 'Torso', 'Neck', 'Head', 'UpperArmL', 'LowerArmL', 'UpperArmR', 'LowerArmR'].map((n, i) => ({ n, i, b: boneNamed(x.root0, n) })).filter(e => e.b)), loco = name !== 'Idle' && name !== 'Hose', hold = name.startsWith('Hose') || (x.toolDir != null), E = noiseBones.e || (noiseBones.e = new THREE.Euler()), q = noiseBones.q || (noiseBones.q = new THREE.Quaternion());
+  for (const e of N) { const arm = e.i >= 4; if (hold && arm && e.i >= 6) continue;                                   // 도구를 겨눈 팔은 흔들지 않는다
+    const amp = arm ? (loco ? .11 : .05) : e.n === 'Head' ? (loco ? .05 : .03) : (loco ? .035 : .018), fq = loco ? 1.3 : .45, t = gt * fq * (e.n === 'Head' ? .7 : 1) + x.seed * 3.1;
+    keepBone(x, e.b); E.set(vnoise(t, e.i + x.seed) * amp, vnoise(t * .8, e.i + 20 + x.seed) * amp, vnoise(t * 1.1, e.i + 40 + x.seed) * amp * .7); e.b.quaternion.multiply(q.setFromEuler(E)); }
+}
+function rigPlay(m, name, dt, rate) { const x = m.rig, a = x.acts[name] || x.acts.Idle || x.acts.idle; if (x.keptN) { for (let i = x.keptN - 1; i >= 0; i--) { const e = x.kept[i]; e.b.quaternion.copy(e.q); e.b.position.copy(e.p); } x.keptN = 0; } if (a && x.cur !== a) { if (name === 'SitDown') { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; } a.reset().fadeIn(.22).play(); if (x.cur) x.cur.fadeOut(.22); x.cur = a; } if (a) a.timeScale = (rate || 1) * (x.head && /^(Walk|Run)/.test(name) ? 1 + .05 * vnoise(gt * .6 + x.seed, 7 + x.seed) : 1); x.mixer.update(dt);
   if (x.eyes && x.eyes.length) { const bl = Math.sin(gt * 1.15 + x.seed) > .985 ? .12 : 1; for (const e of x.eyes) e.scale.y = e.userData.sy * bl; }
   const still = name === 'Idle' || name === 'Hose', chop = name === 'Chop';
   if (x.head) boneTurn(x.head, x.headAx, still ? Math.sin(gt * .55 + x.seed) * .32 * (Math.sin(gt * .17 + x.seed * 2) > -.2 ? 1 : .2) : 0, x.headSx, name === 'PickUp' && a ? -Math.sin(Math.min(1, a.time / a.getClip().duration) * PI) * .8 : 0);   // 서 있을 때 가끔 둘러보고, 주울 때는 고개를 든다
@@ -620,8 +680,8 @@ function rigPlay(m, name, dt, rate) { const x = m.rig, a = x.acts[name] || x.act
   const bend = m === plM ? heroArms(m, name, up) : 0, hero = m === plM && x.limbs;
   if (x.torso) boneTurn(x.torso.b, x.torso.sx, chop ? (.42 - .6 * up) : bend ? bend : still ? Math.sin(gt * 1.9 + x.seed) * .03 : 0, x.torso.fx, still ? Math.sin(gt * .6 + x.seed) * .04 : 0);   // 서 있을 때 숨쉬고 몸무게를 옮긴다
   if (x.arms && !(hero && x.keptN)) for (const q of x.arms) boneTurn(q.b, q.ax, chop ? -q.s * .3 * (1 - up * .6) : 0, q.sx, chop ? -(.75 + 2 * up) : name === 'Idle' ? -.24 : 0);
-  if (hero && name === 'Walk' && x.arms && !x.keptN) for (const q of x.arms) { const b = q.b, t = rigPlay.t || (rigPlay.t = new THREE.Quaternion()); if (!q.avg) q.avg = b.quaternion.clone(); q.avg.slerp(b.quaternion, Math.min(1, dt * 1.5)); keepBone(x, b); t.copy(q.avg).slerp(b.quaternion, 1.5); b.quaternion.copy(t).normalize(); }   // 걸을 때 팔을 조금 더 크게 흔든다
   if (name === 'SitDown') sitPose(m);
+  noiseBones(x, name);
   if (x.aim && !hero && (name === 'HoseWalk' || name === 'HoseRun')) { const b = x.aim.b; b.quaternion.copy(relQ(m.g, b.parent).invert().multiply(x.aim.q)); }   // 걷거나 뛰어도 겨눈 팔은 흔들리지 않는다
 }
 function useProp(g, id, h, x, z, ry) {       // 도형으로 지은 것을 감추고 그 자리에 모형을 놓는다. 그림 간판은 남는다
@@ -3494,8 +3554,8 @@ cv.addEventListener('pointerdown', e => { initAudio(); if (hudTap(e.clientX / SC
 cv.addEventListener('pointermove', e => { if (e.pointerId === joy.id) { joy.x = e.clientX; joy.y = e.clientY; } });
 /* 확대 · 축소: 두 손가락 벌리기 / 마우스 휠 / + - 키. 🔍 단추를 누르면 원래대로 */
 let camZoom = 1; try { camZoom = clamp(+localStorage.getItem('scrubpaws_zoom') || 1, .7, 2.6); } catch (e) { }
-let camPitch = 50; try { camPitch = clamp(+localStorage.getItem('scrubpaws_pitch') || 50, 24, 90); } catch (e) { }   // 내려다보는 각도(도). 두 손가락을 함께 위아래로 끌어 바꾼다
-function setPitch(p) { camPitch = clamp(p, 24, 90); if (Math.abs(camPitch - 50) < 1.5) camPitch = 50; try { localStorage.setItem('scrubpaws_pitch', camPitch.toFixed(1)); } catch (e) { } }
+let camPitch = 50; try { camPitch = clamp(+localStorage.getItem('scrubpaws_pitch') || 50, 12, 90); } catch (e) { }   // 내려다보는 각도(도). 두 손가락을 함께 위아래로 끌어 바꾼다
+function setPitch(p) { camPitch = clamp(p, 12, 90); if (Math.abs(camPitch - 50) < 1.5) camPitch = 50; try { localStorage.setItem('scrubpaws_pitch', camPitch.toFixed(1)); } catch (e) { } }
 function setZoom(z) { camZoom = clamp(z, .7, 2.6); if (Math.abs(camZoom - 1) < .04) camZoom = 1; try { localStorage.setItem('scrubpaws_zoom', camZoom.toFixed(2)); } catch (e) { } }
 { const P = new Map(); let d0 = 0, z0 = 1, y0 = 0, p0 = 50, mode = ''; const dist = () => { const v = [...P.values()]; return Math.hypot(v[0][0] - v[1][0], v[0][1] - v[1][1]) || 1; }, midY = () => { const v = [...P.values()]; return (v[0][1] + v[1][1]) / 2; };
   cv.addEventListener('pointerdown', e => { P.set(e.pointerId, [e.clientX, e.clientY]); if (P.size >= 2) { joy.id = null; if (P.size === 2) { d0 = dist(); z0 = camZoom; y0 = midY(); p0 = camPitch; mode = ''; } } });
@@ -4171,6 +4231,22 @@ function syncKid(dt) {
   if (work && (work.w.anim === 'milk' || work.w.anim === 'dig' || work.w.anim === 'rise')) k.inner.position.y = -12 + Math.sin(gt * 12) * 1.5;   // 쪼그려 앉는다
   hayM.visible = pl.carry === 'hay'; hayM.scale.set(1, pl.hayN > 4 ? 2.4 : 1, pl.hayN > 4 ? 1.3 : 1); if (hayM.visible) { hayM.position.set(pl.x + pl.ax * 26, 52, pl.y + pl.ay * 26); hayM.rotation.y = k.g.rotation.y; }
 }
+/* motion blur: 직전 화면을 조금 겹쳐 그려 움직이는 것에만 잔상이 남게 한다. 글자표 · 말풍선(스프라이트)은 겹친 뒤에 따로 그려 또렷하게, HTML UI 는 애초에 영향이 없다. 저사양 모드에서는 끈다 */
+const MB_K = .36;                          // 60분의 1초 뒤에 남는 직전 화면의 비율
+let mb = null;
+function drawFrame(dt) {
+  scene.traverse(o => { if (o.isSprite) o.layers.set(1); });
+  if (!hq || state !== 'play') { if (mb) mb.ok = false; cam3.layers.enableAll(); renderer.render(scene, cam3); return; }
+  if (!mb) { const mat = new THREE.MeshBasicMaterial({ transparent: true, depthTest: false, depthWrite: false, fog: false, toneMapped: false }); mat.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <encodings_fragment>', ''); };   // 화면에서 그대로 떠 온 색이라 다시 바꾸지 않는다
+    const sc = new THREE.Scene(); sc.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat)); mb = { sc, mat, cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), size: new THREE.Vector2(), zero: new THREE.Vector2(), vp: new THREE.Vector4(), p: new THREE.Vector3(), q: new THREE.Quaternion(), tex: null, ok: false }; }
+  cam3.layers.set(0); renderer.render(scene, cam3);
+  const sz = renderer.getDrawingBufferSize(mb.size); if (!mb.tex || mb.tex.image.width !== sz.x || mb.tex.image.height !== sz.y) { if (mb.tex) mb.tex.dispose(); mb.tex = new THREE.FramebufferTexture(sz.x, sz.y, THREE.RGBAFormat); mb.mat.map = mb.tex; mb.mat.needsUpdate = true; mb.ok = false; }
+  const jump = cam3.position.distanceTo(mb.p) > 120 || cam3.quaternion.angleTo(mb.q) > .08;   // 화면이 갑자기 바뀌면 겹치지 않는다
+  const auto = renderer.autoClear, shadow = renderer.shadowMap.autoUpdate, bg = scene.background; renderer.autoClear = false; renderer.shadowMap.autoUpdate = false;
+  if (mb.ok && !jump) { mb.mat.opacity = Math.pow(MB_K, clamp(dt, .004, .1) * 60); renderer.getViewport(mb.vp); renderer.setViewport(0, 0, sz.x / renderer.getPixelRatio(), sz.y / renderer.getPixelRatio()); renderer.render(mb.sc, mb.cam); renderer.setViewport(mb.vp); }
+  renderer.copyFramebufferToTexture(mb.zero, mb.tex); mb.ok = true; mb.p.copy(cam3.position); mb.q.copy(cam3.quaternion);
+  scene.background = null; cam3.layers.set(1); renderer.render(scene, cam3); scene.background = bg; cam3.layers.enableAll(); renderer.autoClear = auto; renderer.shadowMap.autoUpdate = shadow;
+}
 function render3D(dt) {
   if (!renderer) return; world3.dt = dt;
   for (const a of animals) syncCreature(a, dt, false); for (const q of preds) syncCreature(q, dt, true); syncKid(dt);
@@ -4222,14 +4298,14 @@ function render3D(dt) {
   const tp = state === 'play' && curAct && curAct.pet; ring.visible = !!tp; if (tp) { ring.position.set(tp.x, 2, tp.y); const s = tp.sp.r * 1.2 + 8 + Math.sin(gt * 8) * 2; ring.scale.set(s, s, s); }
   dropPool.forEach((m, i) => { const d = drops[i]; m.visible = !!d; if (d) m.position.set(d.x, d.h, d.y); });
   const tx = clamp(pl.x, MAP.x0 + 380, MAP.x1 - 380), tz = clamp(pl.y, MAP.y0 + 230, MAP.y1 - 150);   // 카메라는 주인공을 따라간다
-  { const zo = 1 / camZoom, zf = Math.max(1, zo) * (camPitch < 50 ? 1 + (50 - camPitch) / 26 : 1), d = world3.off.length(), pr = camPitch * PI / 180; cam3.position.set(tx, d * Math.sin(pr) * zo + 30, tz + d * Math.cos(pr) * zo); cam3.up.set(0, Math.cos(pr), -Math.sin(pr)); if (scene.fog) { scene.fog.near = d * .9 * zf; scene.fog.far = d * 2.7 * zf; } } if (shake > 0) { cam3.position.x += R(-9, 9) * shake; cam3.position.y += R(-9, 9) * shake; } cam3.lookAt(tx, 30, tz);
+  { const zo = 1 / camZoom, zf = Math.max(1, zo) * (camPitch < 50 ? 1 + (50 - camPitch) / 26 : 1), d = world3.off.length(), pr = camPitch * PI / 180; cam3.position.set(tx, d * Math.sin(pr) * zo + 30, tz + d * Math.cos(pr) * zo); cam3.up.set(0, Math.cos(pr), -Math.sin(pr)); if (scene.fog) { scene.fog.near = d * .9 * zf; scene.fog.far = d * 2.7 * zf; } } if (shake > 0) { cam3.position.x += R(-9, 9) * shake; cam3.position.y += R(-9, 9) * shake; } cam3.lookAt(tx, 30, tz); if (camPitch < 30) cam3.rotateX((30 - camPitch) * .38 * PI / 180);   /* 눕혀 볼 때는 고개를 들어 지평선 위 하늘이 보이게 */
   lightScene(n, L, tx, tz); syncWaterFx(dt, dk); syncMotes(n, tx, tz);
   world3.buildM.visible = !!(build && build.a); if (world3.buildM.visible) { const r = buildRect(); world3.buildM.position.set(r.x + r.w / 2, 3, r.y + r.h / 2); world3.buildM.scale.set(Math.max(10, r.w), Math.max(10, r.h), 1); world3.buildM.material.color.set(r.why ? '#e2493f' : '#3fae6a'); }
   const fx = n < .5 && state !== 'title' ? WXFX[wx] : null; if (fx) wxMat.color.set(fx.col);   // 비 · 우박 · 바람
   wxPool.forEach((m, i) => { const on = fx && i < fx.n * (hq ? 1 : .5); m.visible = !!on; if (!on) return; const d = m.userData; d.h -= fx.v * dt; d.x += fx.wx * dt;
     if (d.k !== wx || d.h < 0 || Math.abs(d.x - tx) > 900) { const fresh = d.k !== wx; d.k = wx; d.z = tz + R(-460, 520); d.x = fx.v ? tx + R(-850, 850) : (fresh ? tx + R(-850, 850) : tx + 880); d.h = fx.v ? (fresh ? R(0, 520) : R(420, 560)) : R(20, 170); }
     m.position.set(d.x, d.h, d.z); m.scale.set(fx.s[0], fx.s[1], fx.s[2]); m.rotation.z = fx.rot; });
-  renderer.render(scene, cam3);
+  drawFrame(dt);
 }
 
 /* ---------- HUD ---------- */
